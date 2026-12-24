@@ -12,3 +12,87 @@ brev.b32 %r0, %r4;
 PRMT R0, R1, 0x1234, R2
 >>>
 prmt.b32 %r0, %r1, %r2, 4660;
+
+<<< shf.l.w.u32.hi_0 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.W.U32.HI R0, R1, R3, R2
+>>>
+shf.l.wrap.b32 %r0, %r1, %r2, %r3;
+
+<<< shf.r.w.u32_1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.W.U32 R0, R1, R3, R2
+>>>
+shf.r.wrap.b32 %r0, %r1, %r2, %r3;
+
+<<< flo_2 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FLO R0, R1
+>>>
+shr.s32 %carry, %r1, 31;
+xor.b32 %carry, %carry, %r1;
+clz.b32 %tmp, %carry;
+sub.u32 %r0, 31, %tmp;
+
+<<< flo.u32.sh_3 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FLO.U32.SH R0, R1
+>>>
+clz.b32 %tmp, %r1;
+setp.eq.u32 %cond, %tmp, 32;
+selp.b32 %r0, 0xffffffff, %tmp, %cond;
+
+<<< prmt.f4e_4 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+PRMT.F4E R0, R1, R3, R2
+>>>
+and.b32 %tmp, %r3, 3;
+mul.lo.u32 %tmp, %tmp, 0x1111;
+add.u32 %tmp, %tmp, 0x3210;
+and.b32 %tmp, %tmp, 0x7777;
+prmt.b32 %r0, %r1, %r2, %tmp;
+
+<<< prmt.b4e_5 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+PRMT.B4E R0, R1, R3, R2
+>>>
+and.b32 %tmp, %r3, 3;
+mul.lo.u32 %tmp, %tmp, 0x1111;
+add.u32 %tmp, %tmp, 0x5670;
+and.b32 %tmp, %tmp, 0x7777;
+prmt.b32 %r0, %r1, %r2, %tmp;
+
+<<< lop3.lut_6 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT P0, R1, R2, R3, R4, 0xfc, !PT
+>>>
+or.b32 %tmp, %r2, %r3;
+setp.ne.u32 %p0, %tmp, 0;
+mov.b32 %r1, %tmp;
+
+<<< plop3.lut_7 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+PLOP3.LUT P0, PT, !P1, P2, P3, 0xc0, 0
+>>>
+selp.u32 %t1, 0, 0xffffffff, %p1;
+selp.u32 %t2, 0xffffffff, 0, %p2;
+selp.u32 %t3, 0xffffffff, 0, %p3;
+and.b32 %tmp, %t1, %t2;
+setp.ne.u32 %p0, %tmp, 0;
+
+<<< dual_predicate_lut format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+PLOP3.LUT P0, P1, !P0, P1, P4, 0xc0, 0x3c
+>>>
+selp.u32 %t1, 0, 0xffffffff, %p0;
+selp.u32 %t2, 0xffffffff, 0, %p1;
+selp.u32 %t3, 0xffffffff, 0, %p4;
+and.b32 %tmp, %t1, %t2;
+setp.ne.u32 %p0, %tmp, 0;
+xor.b32 %tmp, %t1, %t2;
+setp.ne.u32 %p1, %tmp, 0;
+
+<<< combined_lut_predicate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT P0, R0, R1, R2, R3, 0xfc, P1
+>>>
+or.b32 %tmp, %r1, %r2;
+setp.ne.or.u32 %p0, %tmp, 0, %p1;
+mov.b32 %r0, %tmp;
+
+<<< and_inverted_predicate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT.PAND P0, R1, R1, R2, R3, 0xfc, !P0
+>>>
+or.b32 %tmp, %r1, %r2;
+setp.ne.and.u32 %p0, %tmp, 0, !%p0;
+mov.b32 %r1, %tmp;

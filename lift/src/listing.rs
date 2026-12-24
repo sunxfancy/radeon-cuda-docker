@@ -98,6 +98,11 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
         let align = [8, 4, 2, 1]
             .into_iter()
             .find(|a| size % a == 0 && (pos + a - 1) & !(a - 1) == start)
+            .or_else(|| {
+                [16, 8, 4, 2, 1]
+                    .into_iter()
+                    .find(|a| (pos + a - 1) & !(a - 1) == start)
+            })
             .ok_or("argument gap")?;
         result.push(Arg { start, size, align });
         pos = start + size;
@@ -112,6 +117,7 @@ struct Emitter<'a> {
     tmp: usize,
     raw: u32,
     returns: Vec<i64>,
+    frame: i64,
     local: bool,
     shared: bool,
 }
@@ -149,6 +155,7 @@ impl Emitter<'_> {
                 12 => "%nctaid.x",
                 16 => "%nctaid.y",
                 20 => "%nctaid.z",
+                40 if self.frame > 0 => "%stacktop",
                 40 | 280 => "0",
                 _ => return Err(format!("system constant {off}")),
             };
@@ -272,6 +279,34 @@ impl Emitter<'_> {
             self.line(format!("mov.b64 %wide, {}", pair(s)?))
         }
         Ok(())
+    }
+    fn emit_lut(&mut self, lut: u8, data: &[String]) {
+        macro_rules! emit { ($($arg:tt)*) => { self.line(format!($($arg)*)) } }
+        let (a, b) = (&data[0], &data[1]);
+        match lut {
+            0x33 => emit!("not.b32 %tmp, {b}"),
+            0xc0 => emit!("and.b32 %tmp, {a}, {b}"),
+            0xfc => emit!("or.b32 %tmp, {a}, {b}"),
+            0x3c => emit!("xor.b32 %tmp, {a}, {b}"),
+            _ => {
+                emit!("mov.b32 %tmp, 0");
+                for bit in 0..8 {
+                    if lut & (1 << bit) == 0 {
+                        continue;
+                    }
+                    emit!("mov.b32 %carry, 0xffffffff");
+                    for (i, val) in data.iter().enumerate() {
+                        if bit & (4 >> i) == 0 {
+                            emit!("not.b32 %nt, {val}");
+                            emit!("and.b32 %carry, %carry, %nt")
+                        } else {
+                            emit!("and.b32 %carry, %carry, {val}")
+                        }
+                    }
+                    emit!("or.b32 %tmp, %tmp, %carry")
+                }
+            }
+        }
     }
     fn op(&mut self, pc: i64, op: &str, x: &[&str]) -> Res<()> {
         let get = |i: usize| x.get(i).copied().ok_or_else(|| format!("operand {i}"));
@@ -489,6 +524,65 @@ impl Emitter<'_> {
                     line!("selp.b32 {}, {a}, {b}, {q}", r!(0))
                 }
             }
+            "SGXT" if s == "SGXT.U32" => {
+                let n = num(get(2)?)?;
+                pass((0..32).contains(&n), "SGXT immediate")?;
+                let a = v!(1);
+                line!("and.b32 {}, {a}, {}", r!(0), (1u32 << n) - 1)
+            }
+            "LDL" | "STL" => {
+                pass(self.frame > 0, "unrecognized local stack frame")?;
+                let load = root == "LDL";
+                let mem = get(usize::from(load))?;
+                let (base, offset) = address(
+                    mem.strip_prefix('[')
+                        .and_then(|v| v.strip_suffix(']'))
+                        .ok_or("local address")?,
+                )?;
+                line!("add.u32 %ptr, {}, {}", reg(base)?, offset as u32);
+                let register = get(usize::from(!load))?;
+                let (words, ty) = match s {
+                    "LDL" | "STL" => (1, "u32"),
+                    "LDL.U8" | "STL.U8" => (1, "u8"),
+                    "LDL.64" | "STL.64" => (2, "u32"),
+                    "LDL.128" | "STL.128" => (4, "u32"),
+                    _ => return Err(format!("unsupported {s}")),
+                };
+                for i in 0..words {
+                    let r = next(register, i)?;
+                    if load {
+                        line!("ld.local.{ty} {r}, [%ptr+{}]", i * 4)
+                    } else {
+                        line!("st.local.{ty} [%ptr+{}], {r}", i * 4)
+                    }
+                }
+            }
+            "IABS" if s == "IABS" => {
+                let a = v!(1);
+                line!("abs.s32 {}, {a}", r!(0))
+            }
+            "FMNMX" if matches!(s, "FMNMX" | "FMNMX.NAN" | "FMNMX.FTZ" | "FMNMX.FTZ.NAN") => {
+                let (a, b) = (f!(1), f!(2));
+                let ftz = if s.contains(".FTZ") { ".ftz" } else { "" };
+                let nan = if s.contains(".NAN") { ".NaN" } else { "" };
+                let p = get(3)?;
+                let (first, second) = if p.starts_with('!') {
+                    ("max", "min")
+                } else {
+                    ("min", "max")
+                };
+                if p.trim_start_matches('!') == "PT" {
+                    line!("{first}{ftz}{nan}.f32 {}, {a}, {b}", r!(0))
+                } else {
+                    line!("{first}{ftz}{nan}.f32 %tmp, {a}, {b}");
+                    line!("{second}{ftz}{nan}.f32 %carry, {a}, {b}");
+                    line!(
+                        "selp.b32 {}, %tmp, %carry, {}",
+                        r!(0),
+                        reg(p.trim_start_matches('!'))?
+                    )
+                }
+            }
             "IMNMX" => {
                 let (a, b) = (v!(1), v!(2));
                 line!("min.{sign} %tmp, {a}, {b}");
@@ -531,7 +625,10 @@ impl Emitter<'_> {
             }
             "SHF" => {
                 let (a, b, c) = (v!(1), v!(2), v!(3));
-                if s.ends_with("64.HI") || s.ends_with("64") || s == "SHF.L.U32.HI" {
+                if matches!(s, "SHF.L.W.U32.HI" | "SHF.R.W.U32") {
+                    let dir = if s.contains(".L.") { "l" } else { "r" };
+                    line!("shf.{dir}.wrap.b32 {}, {a}, {c}, {b}", r!(0))
+                } else if s.ends_with("64.HI") || s.ends_with("64") || s == "SHF.L.U32.HI" {
                     line!("mov.b64 %wide, {{{a}, {c}}}");
                     if s.contains(".L.") {
                         line!("shl.b64 %wide, %wide, {b}");
@@ -549,46 +646,51 @@ impl Emitter<'_> {
             "LOP3" | "PLOP3" => {
                 let isp = root == "PLOP3";
                 let j = if isp || x.len() == 7 { 2 } else { 1 };
-                let lut = num(get(j + 3)?)? as u8;
+                pass(
+                    matches!(s, "PLOP3.LUT" | "LOP3.LUT" | "LOP3.LUT.PAND"),
+                    "unsupported LUT modifier",
+                )?;
+                pass(x.len() == j + 5, "LUT operand count")?;
+                let lut = u8::try_from(num(get(j + 3)?)?).map_err(|_| "invalid LUT")?;
                 let mut data = Vec::new();
                 for idx in j..j + 3 {
                     if isp {
                         let t = self.temp();
-                        line!("selp.u32 {t}, 0xffffffff, 0, {}", pred(get(idx)?)?);
+                        let source = get(idx)?;
+                        let (yes, no) = if source.starts_with('!') {
+                            ("0", "0xffffffff")
+                        } else {
+                            ("0xffffffff", "0")
+                        };
+                        line!(
+                            "selp.u32 {t}, {yes}, {no}, {}",
+                            reg(source.trim_start_matches('!'))?
+                        );
                         data.push(t)
                     } else {
                         data.push(v!(idx))
                     }
                 }
-                let (a, b) = (&data[0], &data[1]);
-                match lut {
-                    0x33 => line!("not.b32 %tmp, {b}"),
-                    0xc0 => line!("and.b32 %tmp, {a}, {b}"),
-                    0xfc => line!("or.b32 %tmp, {a}, {b}"),
-                    0x3c => line!("xor.b32 %tmp, {a}, {b}"),
-                    _ => {
-                        line!("mov.b32 %tmp, 0");
-                        for bit in 0..8 {
-                            if lut & (1 << bit) == 0 {
-                                continue;
-                            }
-                            line!("mov.b32 %carry, 0xffffffff");
-                            for (i, val) in data.iter().enumerate() {
-                                if bit & (4 >> i) == 0 {
-                                    line!("not.b32 %nt, {val}");
-                                    line!("and.b32 %carry, %carry, %nt")
-                                } else {
-                                    line!("and.b32 %carry, %carry, {val}")
-                                }
-                            }
-                            line!("or.b32 %tmp, %tmp, %carry")
-                        }
+                self.emit_lut(lut, &data);
+                if j == 2 && !matches!(get(0)?, "PT" | "UPT") {
+                    if isp || (s == "LOP3.LUT" && matches!(get(6)?, "!PT" | "!UPT")) {
+                        line!("setp.ne.u32 {}, %tmp, 0", r!(0))
+                    } else {
+                        let comb = if s.ends_with(".PAND") { "and" } else { "or" };
+                        let q = pred(get(6)?)?;
+                        line!("setp.ne.{comb}.u32 {}, %tmp, 0, {q}", r!(0))
                     }
                 }
-                if j == 2 && get(0)? != "PT" {
-                    line!("setp.ne.u32 {}, %tmp, 0", r!(0))
+                if isp {
+                    let second =
+                        u8::try_from(num(get(6)?)?).map_err(|_| "invalid secondary LUT")?;
+                    if !matches!(get(1)?, "PT" | "UPT") {
+                        // Both tables read the saved inputs, even if a destination aliases a source.
+                        self.emit_lut(second, &data);
+                        line!("setp.ne.u32 {}, %tmp, 0", r!(1))
+                    }
                 }
-                if !isp && get(j - 1)? != "RZ" {
+                if !isp && !matches!(get(j - 1)?, "RZ" | "URZ") {
                     line!("mov.b32 {}, %tmp", r!(j - 1))
                 }
             }
@@ -640,10 +742,31 @@ impl Emitter<'_> {
                     if h == "H0_H0" { "%ha" } else { "%hb" }
                 )
             }
-            "PRMT" => line!("prmt.b32 {}, {}, {}, {}", r!(0), v!(1), v!(3), v!(2)),
-            "FLO" => {
-                line!("clz.b32 %tmp, {}", v!(1));
-                line!("sub.u32 {}, 31, %tmp", r!(0))
+            "PRMT" if matches!(s, "PRMT.F4E" | "PRMT.B4E") => {
+                let (a, selector, b) = (v!(1), v!(2), v!(3));
+                // Convert the two-bit mode selector to four generic byte indices.
+                line!("and.b32 %tmp, {selector}, 3");
+                line!("mul.lo.u32 %tmp, %tmp, 0x1111");
+                let base = if s == "PRMT.F4E" { "0x3210" } else { "0x5670" };
+                line!("add.u32 %tmp, %tmp, {base}");
+                line!("and.b32 %tmp, %tmp, 0x7777");
+                line!("prmt.b32 {}, {a}, {b}, %tmp", r!(0))
+            }
+            "PRMT" if s == "PRMT" => line!("prmt.b32 {}, {}, {}, {}", r!(0), v!(1), v!(3), v!(2)),
+            "FLO" if matches!(s, "FLO" | "FLO.SH" | "FLO.U32" | "FLO.U32.SH") => {
+                let mut a = v!(1);
+                if !s.contains(".U32") {
+                    line!("shr.s32 %carry, {a}, 31");
+                    line!("xor.b32 %carry, %carry, {a}");
+                    a = "%carry".into();
+                }
+                line!("clz.b32 %tmp, {a}");
+                if s.ends_with(".SH") {
+                    line!("setp.eq.u32 %cond, %tmp, 32");
+                    line!("selp.b32 {}, 0xffffffff, %tmp, %cond", r!(0))
+                } else {
+                    line!("sub.u32 {}, 31, %tmp", r!(0))
+                }
             }
             "POPC" => line!("popc.b32 {}, {}", r!(0), v!(1)),
             "BREV" => line!("brev.b32 {}, {}", r!(0), v!(1)),
@@ -897,6 +1020,7 @@ pub fn lower(
         tmp: 0,
         raw: 0,
         returns: vec![],
+        frame: 0,
         local: false,
         shared: false,
     };
@@ -958,6 +1082,16 @@ pub fn lower(
         !ins.is_empty() && code.map_or(true, |c| c.len() == ins.len() * 16),
         "incomplete SASS",
     )?;
+    // Recognize the fixed-size ptxas stack allocation before translating local addresses.
+    if let Some((_, instruction, _)) = ins.get(1) {
+        if let Some(size) = instruction
+            .strip_prefix("IADD3 R1, R1, -")
+            .and_then(|v| v.strip_suffix(", RZ"))
+        {
+            e.frame = num(size)?;
+            pass((1..=524288).contains(&e.frame), "unsupported stack frame")?;
+        }
+    }
     let mut skip_to = 0;
     for (idx, (pc, text, raw)) in ins.iter().cloned().enumerate() {
         if idx < skip_to {
@@ -1041,6 +1175,9 @@ pub fn lower(
         for reg in names.split_whitespace() {
             writeln!(out, ".reg .{ty} %{reg};").unwrap()
         }
+    }
+    if e.frame > 0 {
+        writeln!(out, ".local .align 16 .b8 frame[{}];\n.reg .b32 %stacktop;\nmov.u32 %stacktop, frame;\nadd.u32 %stacktop, %stacktop, {};", e.frame, e.frame).unwrap();
     }
     if e.shared {
         pass(smem > 0, "missing shared storage")?;
