@@ -151,6 +151,23 @@ impl Emitter<'_> {
             self.temp()
         };
         if bank == 0 && base.is_empty() && off < 352 {
+            if matches!(off, 24 | 28 | 32 | 36) {
+                pass(
+                    bytes == 4 || (bytes == 8 && off % 8 == 0),
+                    "address window width",
+                )?;
+                let space = if off < 32 { "shared" } else { "local" };
+                self.line("mov.u64 %wide, 0".into());
+                self.line(format!("cvta.{space}.u64 %wide, %wide"));
+                if bytes == 4 {
+                    self.line(if off % 8 == 0 {
+                        format!("mov.b64 {{{dest}, %nt}}, %wide")
+                    } else {
+                        format!("mov.b64 {{%nt, {dest}}}, %wide")
+                    });
+                }
+                return Ok(dest);
+            }
             let sys = match off {
                 0 => "%ntid.x",
                 4 => "%ntid.y",
@@ -619,29 +636,68 @@ impl Emitter<'_> {
                 }
                 line!("add.u32 {}, %tmp, {c}", r!(0))
             }
-            "DSETP" if matches!(x, [_, "PT", _, _, "PT"]) && s.ends_with(".AND") => {
-                let cmp = s.split('.').nth(1).unwrap_or("").to_ascii_lowercase();
+            "DSETP" if x.len() == 5 => {
+                let mut fields = s.split('.').skip(1);
+                let cmp = fields
+                    .next()
+                    .ok_or("double comparison")?
+                    .to_ascii_lowercase();
+                let combine = fields
+                    .next()
+                    .ok_or("predicate combination")?
+                    .to_ascii_lowercase();
                 pass(
-                    matches!(
-                        cmp.as_str(),
-                        "eq" | "ne"
-                            | "lt"
-                            | "le"
-                            | "gt"
-                            | "ge"
-                            | "equ"
-                            | "neu"
-                            | "ltu"
-                            | "leu"
-                            | "gtu"
-                            | "geu"
-                    ),
-                    "double comparison",
+                    fields.next().is_none() && matches!(combine.as_str(), "and" | "or" | "xor"),
+                    "double comparison modifier",
                 )?;
-                let a = self.double_operand(get(2)?)?;
+                let a = self.double_operand(x[2])?;
                 line!("mov.b64 %prod, {a}");
-                let b = self.double_operand(get(3)?)?;
-                line!("setp.{cmp}.f64 {}, %prod, {b}", r!(0));
+                let b = self.double_operand(x[3])?;
+                let q = pred(x[4])?;
+                // Snapshot the gate because either destination may alias it.
+                if let Some(q) = q.strip_prefix('!') {
+                    line!("not.pred %negp, {q}");
+                } else {
+                    line!("mov.pred %negp, {q}");
+                }
+                if matches!(cmp.as_str(), "min" | "max") {
+                    line!("mov.b64 %double_b, {b}");
+                    line!("{cmp}.f64 %wide, %prod, %double_b");
+                    line!("setp.eq.u64 %cond, %wide, %prod");
+                    line!("setp.nan.f64 %tmp_p, %prod, %prod");
+                    line!("setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p");
+                    line!("and.pred %cond, %cond, !%tmp_p");
+                } else {
+                    pass(
+                        matches!(
+                            cmp.as_str(),
+                            "eq" | "ne"
+                                | "lt"
+                                | "le"
+                                | "gt"
+                                | "ge"
+                                | "equ"
+                                | "neu"
+                                | "ltu"
+                                | "leu"
+                                | "gtu"
+                                | "geu"
+                                | "nan"
+                                | "num"
+                        ),
+                        "double comparison",
+                    )?;
+                    line!("setp.{cmp}.f64 %cond, %prod, {b}");
+                    if x[1] != "PT" {
+                        line!("not.pred %tmp_p, %cond");
+                    }
+                }
+                if x[0] != "PT" {
+                    line!("{combine}.pred {}, %cond, %negp", r!(0));
+                }
+                if x[1] != "PT" {
+                    line!("{combine}.pred {}, %tmp_p, %negp", r!(1));
+                }
             }
             "ISETP" | "FSETP" => {
                 let float = root == "FSETP";
@@ -1045,7 +1101,9 @@ impl Emitter<'_> {
                 if s.contains(".STRONG") {
                     line!("membar.gl")
                 }
-                if s == "LDG.E.CONSTANT" {
+                if root == "ST" {
+                    line!("st.{width}{ty} [{adr}+{off}], {values}")
+                } else if s == "LDG.E.CONSTANT" || root == "LD" {
                     line!("ld.{width}{ty} {values}, [{adr}+{off}]")
                 } else if load {
                     line!("ld.{space}.{width}{ty} {values}, [{adr}+{off}]")
@@ -1442,6 +1500,21 @@ pub fn lower(
         }
         let (op, operands) = op.split_once(' ').unwrap_or((op, ""));
         let x: Vec<_> = operands.split(',').map(str::trim).collect();
+        if op == "MOV" && guard.is_empty() && matches!(x.as_slice(), [_, "c[0x0][0x11c]"]) {
+            let transfer = format!("R2UR UR5, {}", x[0]);
+            let uses_only_descriptor = ins.iter().all(|(_, other, _)| {
+                let mentions = |r: &str| {
+                    other
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|token| token == r)
+                };
+                other == &text || other == &transfer || (!mentions(x[0]) && !mentions("UR5"))
+            });
+            if uses_only_descriptor {
+                e.line(format!("mov.b32 {}, 0", reg(x[0])?));
+                continue;
+            }
+        }
         // A predicated vector-to-uniform transfer selects one participating
         // lane and broadcasts its value even to lanes whose guard was false.
         if op == "R2UR" && x.len() == 2 {
@@ -1518,6 +1591,9 @@ pub fn lower(
     }
     if !e.used_symbols.is_empty() {
         out.push_str(".reg .pred %sym_pred;\n.reg .b64 %symbol_addr, %sym_offset;\n.reg .b32 %sym_index, %sym_part, %sym_other;\n");
+    }
+    if e.body.contains("%tmp_p") {
+        out.push_str(".reg .pred %tmp_p;\n");
     }
     if e.body.contains("%double_b") {
         out.push_str(".reg .b64 %double_b;\n");

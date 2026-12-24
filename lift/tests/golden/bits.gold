@@ -213,7 +213,9 @@ mov.b64 {%r4, %r5}, %wide;
 mov.b64 %wide, {%r2, %r3};
 mov.b64 %prod, %wide;
 mov.b64 %wide, {%r4, %r5};
-setp.gtu.f64 %p0, %prod, %wide;
+mov.pred %negp, %yes;
+setp.gtu.f64 %cond, %prod, %wide;
+and.pred %p0, %cond, %negp;
 bfe.u32 %tmp, %r2, 24, 8;
 cvt.rn.f32.u32 %r3, %tmp;
 and.b32 %tmp, %r2, 255;
@@ -222,3 +224,51 @@ cvt.rn.f64.s32 %wide, %r1;
 mov.b64 {%r4, %r5}, %wide;
 bfe.u32 %tmp, %r0, 16, 16;
 cvt.rn.f32.u32 %r1, %tmp;
+
+<<< double_predicate_selection format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+DSETP.MAX.AND P0, P1, R2, R4, PT
+DSETP.MIN.AND P3, P4, R6, R8, PT
+DSETP.GE.OR P0, PT, R2, R4, P0
+>>>
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.pred %negp, %yes;
+mov.b64 %double_b, %wide;
+max.f64 %wide, %prod, %double_b;
+setp.eq.u64 %cond, %wide, %prod;
+setp.nan.f64 %tmp_p, %prod, %prod;
+setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p;
+and.pred %cond, %cond, !%tmp_p;
+and.pred %p0, %cond, %negp;
+and.pred %p1, %tmp_p, %negp;
+mov.b64 %wide, {%r6, %r7};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r8, %r9};
+mov.pred %negp, %yes;
+mov.b64 %double_b, %wide;
+min.f64 %wide, %prod, %double_b;
+setp.eq.u64 %cond, %wide, %prod;
+setp.nan.f64 %tmp_p, %prod, %prod;
+setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p;
+and.pred %cond, %cond, !%tmp_p;
+and.pred %p3, %cond, %negp;
+and.pred %p4, %tmp_p, %negp;
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.pred %negp, %p0;
+setp.ge.f64 %cond, %prod, %wide;
+or.pred %p0, %cond, %negp;
+
+<<< address_windows format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ULDC.64 UR4, c[0x0][0x18]
+MOV R7, c[0x0][0x24]
+>>>
+mov.u64 %wide, 0;
+cvta.shared.u64 %wide, %wide;
+mov.b64 {%u4, %u5}, %wide;
+mov.u64 %wide, 0;
+cvta.local.u64 %wide, %wide;
+mov.b64 {%nt, %t1}, %wide;
+mov.b32 %r7, %t1;
