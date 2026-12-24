@@ -982,6 +982,29 @@ impl Emitter<'_> {
                 line!("cvt.rn.{ty}.f32 %hb, {}", f!(2));
                 line!("mov.b32 {}, {{%hb, %ha}}", r!(0))
             }
+            "HMNMX2" if matches!(s, "HMNMX2" | "HMNMX2.NAN") => {
+                let op = match get(3)? {
+                    "PT" => "min",
+                    "!PT" => "max",
+                    _ => return Err("half min/max selector".into()),
+                };
+                for (i, tmp) in [(1, "%tmp"), (2, "%nt")] {
+                    let src = get(i)?;
+                    if let Some((r, swizzle)) = src.split_once('.') {
+                        let half = match swizzle {
+                            "H0_H0" => "%ha",
+                            "H1_H1" => "%hb",
+                            _ => return Err("half min/max swizzle".into()),
+                        };
+                        line!("mov.b32 {{%ha, %hb}}, {}", reg(r)?);
+                        line!("mov.b32 {tmp}, {{{half}, {half}}}");
+                    } else {
+                        line!("mov.b32 {tmp}, {}", reg(src)?);
+                    }
+                }
+                let nan = if s.ends_with(".NAN") { ".NaN" } else { "" };
+                line!("{op}{nan}.f16x2 {}, %tmp, %nt", r!(0));
+            }
             "HADD2"
                 if matches!(s, "HADD2" | "HADD2.BF16")
                     && matches!(get(2)?, "-RZ.H0_H0" | "-RZ") =>
@@ -1224,6 +1247,20 @@ impl Emitter<'_> {
                 line!("cvt.{rnd}{ftz}.{sign}.f32 {}, {}", r!(0), f!(1))
             }
             "TEX" | "TLD" if matches!(s, "TEX.SCR.LL" | "TLD.SCR.LZ") => self.texture(s, x)?,
+            "MUFU" if matches!(s, "MUFU.SIN" | "MUFU.COS") => {
+                // SM80 takes turns. Reduce before multiplying by 2*pi so whole
+                // turns remain exact even when the input has a large exponent.
+                let src = f!(1);
+                line!("cvt.rni.ftz.f32.f32 %tmp, {src}");
+                line!("sub.rn.ftz.f32 %tmp, {src}, %tmp");
+                if s == "MUFU.SIN" {
+                    line!("setp.eq.f32 %cond, %tmp, 0f00000000");
+                    line!("@%cond and.b32 %tmp, {src}, 0x80000000");
+                }
+                line!("mul.rn.ftz.f32 %tmp, %tmp, 0f40c90fdb");
+                let op = if s == "MUFU.SIN" { "sin" } else { "cos" };
+                line!("{op}.approx.ftz.f32 {}, %tmp", r!(0));
+            }
             "MUFU" if matches!(s, "MUFU.RCP64H" | "MUFU.RSQ64H") => {
                 let op = if s == "MUFU.RCP64H" { "rcp" } else { "rsqrt" };
                 line!("mov.b64 %wide, {{0, {}}}", v!(1));
@@ -1654,6 +1691,9 @@ pub fn lower(
             }
         }
     }
+    let has_async_copy = ins
+        .iter()
+        .any(|(_, op, _)| op.contains("LDGSTS") || op.contains("LDGDEPBAR"));
     let mut offsets = Vec::with_capacity(ins.len() + 1);
     let mut skip_to = 0;
     for (idx, (pc, text, raw)) in ins.iter().cloned().enumerate() {
@@ -1704,6 +1744,23 @@ pub fn lower(
         }
         let (op, operands) = op.split_once(' ').unwrap_or((op, ""));
         let x: Vec<_> = operands.split(',').map(str::trim).collect();
+        // These ptxas waits immediately follow a synchronous uniform-register
+        // transfer. Never drop a wait entered via another edge or in a copy pipeline.
+        if op == "DEPBAR.LE" && !has_async_copy && !labels.contains(&pc) && idx > 0 {
+            let prior = &ins[idx - 1].1;
+            let prior = if prior.starts_with('@') {
+                prior.split_once(' ').map_or("", |(_, op)| op)
+            } else {
+                prior
+            };
+            if (x == ["SB0", "0x0"]
+                && prior.starts_with("S2UR ")
+                && prior.ends_with(", SR_CLOCKLO"))
+                || (x == ["SB0", "0x0", "{1}"] && prior.starts_with("R2UR "))
+            {
+                continue;
+            }
+        }
         if op == "MOV" && guard.is_empty() && matches!(x.as_slice(), [_, "c[0x0][0x11c]"]) {
             let transfer = format!("R2UR UR5, {}", x[0]);
             let uses_only_descriptor = ins.iter().all(|(_, other, _)| {
@@ -1871,6 +1928,32 @@ mod tests {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn uniform_scoreboard_waits_require_their_producer() {
+        for (producer, wait) in [
+            ("R2UR UR4, R3", "DEPBAR.LE SB0, 0x0, {1}"),
+            ("S2UR UR4, SR_CLOCKLO", "DEPBAR.LE SB0, 0x0"),
+        ] {
+            let listing=format!("/*0000*/ {producer} ; /* 0x0 */\n/* 0x0 */\n/*0010*/ {wait} ; /* 0x0 */\n/* 0x0 */\n");
+            assert!(lower("probe", &listing, &[], &[], None, None, None).is_ok());
+            assert!(single(wait).is_err());
+            assert!(lower(
+                "probe",
+                &(listing + "/*0020*/ BRA 0x10 ; /* 0x0 */\n/* 0x0 */\n"),
+                &[],
+                &[],
+                None,
+                None,
+                None
+            )
+            .is_err());
+        }
+        assert!(single("HMNMX2.NAN R0, R5.H1_H1, R0.H0_H0, PT")
+            .unwrap()
+            .contains("min.NaN.f16x2"));
+        assert!(single("MUFU.SIN R3, R3").unwrap().contains("0f40c90fdb"));
     }
 
     #[test]
