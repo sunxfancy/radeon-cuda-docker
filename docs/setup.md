@@ -33,7 +33,7 @@ On Ubuntu releases with time64 package names, use `libelf1t64` for `libelf1`. Th
 
 The script pulls `nvidia/cuda:12.8.1-base-ubuntu24.04` if absent. It downloads seven archives listed in [runtime.lock.json](../tools/packages/runtime.lock.json), verifies their exact sizes and SHA-256 hashes, then unpacks them without running package installation scripts. The base image is selected by tag. WSL libraries come from your installation. Only the seven archives are locked by this manifest.
 
-The default volume is `rcd-wsl-721-zluda-ddfd719e-1223`. Existing volumes are tested without being overwritten. Setup uses the network. The test containers run with networking disabled. An alternate volume isolates experiments.
+The default volume is `rcd-wsl-721-zluda-caa2cea`. Existing volumes are tested without being overwritten. Setup uses the network. The test containers run with networking disabled. An alternate volume isolates experiments.
 
 ```powershell
 python tools/packages/fetch_runtime.py

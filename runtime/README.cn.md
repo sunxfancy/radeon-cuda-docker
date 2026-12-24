@@ -27,7 +27,7 @@ sudo bash installer/install-radeon-cuda.sh --uninstall
 
 使用 `./installer/install-radeon-cuda.ps1 -Check` 检查 GPU、Docker Desktop、本地产物和卷，不会更改配置。在 WSL2 中请使用 `bash installer/install-radeon-cuda.sh -Check`。去掉 `-Check` 即可部署。两个入口都使用 Windows 的 Docker Desktop 引擎。脚本需要下文列出的预先准备好的资源，不会下载缺失的依赖。
 
-请先完成 [WSL2 安装](../docs/setup.cn.md)和[原生 SDPA 安装](../docs/native-sdpa.cn.md)，包括 PyTorch 路由器。请使用可信的本地源码检出。此集成需要 Docker Desktop 的 WSL 发行版、desktop-linux context、本地 Docker 卷和锁定版本的 7.2.1 运行时。安装脚本要求存在 `rcd-wsl-721-zluda-ddfd719e-1223`、`rcd-python312-v1`、`rcd-blas-721` 和 `rcd-dnn-721`。请保留这些卷，直接的 OCI 挂载无法防止 Docker 清理（prune）它们。各个 hook 和 AOTriton 库必须已经构建好。只有运行时可执行文件需要 Rust 交叉编译目标。
+请先完成 [WSL2 安装](../docs/setup.cn.md)和[原生 SDPA 安装](../docs/native-sdpa.cn.md)，包括 PyTorch 路由器。请使用可信的本地源码检出。此集成需要 Docker Desktop 的 WSL 发行版、desktop-linux context、本地 Docker 卷和锁定版本的 7.2.1 运行时。安装脚本要求存在 `rcd-wsl-721-zluda-caa2cea`、`rcd-python312-v1`、`rcd-blas-721` 和 `rcd-dnn-721`。请保留这些卷，直接的 OCI 挂载无法防止 Docker 清理（prune）它们。各个 hook 和 AOTriton 库必须已经构建好。只有运行时可执行文件需要 Rust 交叉编译目标。
 
 在 PowerShell 7 中，从仓库根目录运行：
 

@@ -53,7 +53,7 @@ Use the [WSL2 setup](../docs/setup.md) and [native SDPA setup](../docs/native-sd
 including the PyTorch router. Use a trusted local checkout. This integration
 requires the Docker Desktop WSL distro, the desktop-linux context, local
 Docker volumes and the pinned 7.2.1 runtime. The installer expects
-`rcd-wsl-721-zluda-ddfd719e-1223`, `rcd-python312-v1`, `rcd-blas-721` and
+`rcd-wsl-721-zluda-caa2cea`, `rcd-python312-v1`, `rcd-blas-721` and
 `rcd-dnn-721`. Preserve these volumes. Direct OCI mounts do not prevent
 Docker volume pruning. The hooks and AOTriton library must already be built.
 Only the runtime executable requires the Rust cross target.

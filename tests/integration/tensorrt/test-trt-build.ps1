@@ -12,7 +12,7 @@ $name="rcd-trt-$([guid]::NewGuid().ToString('N'))"
 try {
     $mount=@()
     if ($Mnist) {$mount=@('-v',"${PWD}/.local/mnist:/mnist:ro")}
-    docker run @mount --rm -d --name $name --tmpfs /trt:exec,size=10g --tmpfs /tmp:exec,size=10g --device=/dev/dxg -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro -v rcd-wsl-721-zluda-ddfd719e-1223:/rcd:ro -v rcd-blas-721:/blas:ro -v rcd-dnn-721:/dnn:ro -v "${PWD}/.local/hook:/hook:ro" -v "${PWD}/tests/integration/tensorrt:/cases:ro" -v "${PWD}/tests/tools/rcd_measure.py:/support/rcd_measure.py:ro" -v "${PWD}/tools/packages/fetch_trt108.py:/fetch_trt108.py:ro" -v rcd-net:/net:ro -v rcd-ort-121-verified:/ort:ro --tmpfs /rcdcache -e HSA_ENABLE_DXG_DETECTION=1 pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime sleep 14400
+    docker run @mount --rm -d --name $name --tmpfs /trt:exec,size=10g --tmpfs /tmp:exec,size=10g --device=/dev/dxg -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro -v rcd-wsl-721-zluda-caa2cea:/rcd:ro -v rcd-blas-721:/blas:ro -v rcd-dnn-721:/dnn:ro -v "${PWD}/.local/hook:/hook:ro" -v "${PWD}/tests/integration/tensorrt:/cases:ro" -v "${PWD}/tests/tools/rcd_measure.py:/support/rcd_measure.py:ro" -v "${PWD}/tools/packages/fetch_trt108.py:/fetch_trt108.py:ro" -v rcd-net:/net:ro -v rcd-ort-121-verified:/ort:ro --tmpfs /rcdcache -e HSA_ENABLE_DXG_DETECTION=1 pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime sleep 14400
     if($LASTEXITCODE){throw 'Failed to start build test'}
     try {
         if ($Mnist -or $ResNet18 -or $Prefix) {

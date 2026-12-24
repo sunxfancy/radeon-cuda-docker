@@ -31,7 +31,7 @@ import matrix
 import json
 
 IMAGE = 'nvidia/cuda:12.8.1-base-ubuntu24.04'
-VOLUME = 'rcd-wsl-721-zluda-ddfd719e-1223'
+VOLUME = 'rcd-wsl-721-zluda-caa2cea'
 
 
 def extended():
