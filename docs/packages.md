@@ -1,6 +1,6 @@
 # Build and install Docker runtime packages
 
-[Architecture and execution flow](architecture.md) · [中文](packages.cn.md)
+[Architecture and execution flow](architecture.md) · [Docker mounts and verification](docker-mounts.md) · [中文](packages.cn.md)
 
 Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `wsl -d docker-desktop -e uname -m` in PowerShell. Windows packages contain Linux binaries for WSL2.
 
@@ -80,6 +80,8 @@ missing. `-Unregister` removes the task and helper files too. An outstanding
 Docker event subscription expires within 60 seconds.
 
 ## Verify and unregister
+
+Online x86-64 installations cache downloaded archives in `~/.cache/radeon-cuda/` on Linux or in WSL Ubuntu. The installer deploys the unpacked libraries under `/var/lib/docker/radeon-cuda/native/` as seen by the Docker engine. The runtime mounts them read-only at container startup. To inspect the mounts from inside a container and run the GPU kernel tests, follow the [mount table and hardware verification steps](docker-mounts.md).
 
 Check that the output includes `radeon-cuda`. Then test a trusted, locally available CUDA PyTorch image with a matching CPU architecture. Replace IMAGE with its tag. The expected tensor sum is 6.
 

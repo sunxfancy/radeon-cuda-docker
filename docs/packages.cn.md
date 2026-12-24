@@ -1,6 +1,6 @@
 # 构建与安装 Docker Runtime
 
-[架构与运行流程](architecture.cn.md) · [English](packages.md)
+[架构与运行流程](architecture.cn.md) · [Docker 挂载与验证](docker-mounts.cn.md) · [English](packages.md)
 
 按 Docker 所在平台和 Linux CPU 架构选包。Linux 执行 `uname -m`，Windows 在 PowerShell 执行 `wsl -d docker-desktop -e uname -m`。Windows 包中的程序运行在 WSL2 的 Linux 环境内。
 
@@ -58,7 +58,17 @@ bash installer/install-radeon-cuda.sh --check
 sudo bash installer/install-radeon-cuda.sh
 ```
 
+## Windows 上恢复重启后的注册
+
+Docker Desktop 重建引擎配置时可能丢失自定义 runtime。Windows 安装器会创建并启动名为 `Radeon CUDA Desktop - <用户 SID>` 的计划任务，用户登录时再次启动。任务以当前用户的普通权限运行 Windows PowerShell 和 Docker CLI。脚本保存在 `%LOCALAPPDATA%\radeon-cuda`，移动安装包目录也不会影响它。
+
+任务通过 `docker events` 监测本地引擎断开，连接期间至少每分钟复查一次。Desktop 启动后请等几秒再运行 GPU 作业。恢复注册需要 `~/.docker/daemon.json` 中保留正确的注册项，且 runtime 可执行文件仍在部署目录。任务只维护 `radeon-cuda` 注册项。恢复失败时，请检查任务计划程序以及 `%LOCALAPPDATA%\radeon-cuda\last-error.txt`。
+
+如果二进制文件已安装，可在源码仓库或解压后的安装包中使用 PowerShell 7 运行 `./installer/install-radeon-cuda.ps1 -RepairRegistration`，以创建或修复计划任务。缺少可执行文件时需要完整安装。`-Unregister` 会一并删除计划任务和辅助脚本；已有的 Docker 事件订阅会在 60 秒内结束。
+
 ## 验证与注销
+
+x86-64 在线安装将下载的归档缓存在 Linux 或 WSL Ubuntu 的 `~/.cache/radeon-cuda/`。解包后的库部署在 Docker 引擎所见的 `/var/lib/docker/radeon-cuda/native/`，由 runtime 在容器启动时只读挂载。要核对容器实际看到的路径并执行 GPU 内核测试，请参阅[挂载表和真机验证步骤](docker-mounts.cn.md)。
 
 先确认输出中包含 `radeon-cuda`。再将 IMAGE 替换成本地可信、CPU 架构匹配且带 CUDA 的 PyTorch 镜像标签。张量求和结果应为 6。
 
