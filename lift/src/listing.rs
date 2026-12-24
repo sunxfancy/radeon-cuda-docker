@@ -1005,6 +1005,16 @@ impl Emitter<'_> {
             }
             "NANOSLEEP" => line!("nanosleep.u32 {}", v!(0)),
             "ERRBAR" | "CCTL" => line!("membar.gl"),
+            "ATOMG" if s == "ATOMG.E.INC.STRONG.GPU" && get(0)? == "PT" => {
+                let mem = get(2)?
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("atomic address")?;
+                let (base, offset) = address(mem)?;
+                self.addr64(base.strip_suffix(".64").ok_or("atomic address width")?)?;
+                let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
+                line!("atom.global.inc.u32 {dst}, [%wide{offset:+}], {}", v!(3))
+            }
             "ATOMG" if s == "ATOMG.E.ADD.STRONG.GPU" => {
                 self.addr64(get(2)?.trim_matches(['[', ']']).trim_end_matches(".64"))?;
                 line!("atom.global.add.u32 {}, [%wide], {}", r!(1), v!(3))

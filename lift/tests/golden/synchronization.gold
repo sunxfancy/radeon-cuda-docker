@@ -71,3 +71,15 @@ mov.b32 {%ha, %hb}, %r4;
 cvt.f32.f16 %tmp, %ha;
 cvt.rzi.u64.f32 %wide, %tmp;
 mov.b64 {%r4, %r5}, %wide;
+
+<<< atomic_increment format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.INC.STRONG.GPU PT, R3, [R2.64], R7
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.inc.u32 %r3, [%wide+0], %r7;
+
+<<< atomic_increment_discard format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.INC.STRONG.GPU PT, RZ, [R2.64+0x4], R7
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.inc.u32 %t1, [%wide+4], %r7;
