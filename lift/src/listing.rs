@@ -666,7 +666,7 @@ impl Emitter<'_> {
                     line!("setp.eq.u64 %cond, %wide, %prod");
                     line!("setp.nan.f64 %tmp_p, %prod, %prod");
                     line!("setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p");
-                    line!("and.pred %cond, %cond, !%tmp_p");
+                    line!("@%tmp_p setp.ne.u32 %cond, 0, 0");
                 } else {
                     pass(
                         matches!(
