@@ -96,3 +96,39 @@ LOP3.LUT.PAND P0, R1, R1, R2, R3, 0xfc, !P0
 or.b32 %tmp, %r1, %r2;
 setp.ne.and.u32 %p0, %tmp, 0, !%p0;
 mov.b32 %r1, %tmp;
+
+<<< signed_field format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SGXT R2, R3, 0x17
+>>>
+bfe.s32 %r2, %r3, 0, 23;
+
+<<< transfer_guarded format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+@!P0 R2UR UR5, R0
+>>>
+activemask.b32 %carry;
+vote.sync.ballot.b32 %nt, !%p0, %carry;
+brev.b32 %tmp, %nt;
+clz.b32 %tmp, %tmp;
+shfl.sync.idx.b32 %ptr, %r0, %tmp, 31, %carry;
+setp.ne.u32 %cond, %nt, 0;
+@%cond mov.b32 %u5, %ptr;
+
+<<< param_half format=sass arch=sm80 kernel=probe args=4 shared=0 expect=body
+LDC.U16 R0, c[0x0][0x162]
+>>>
+ld.param.u16 %t1, [arg0+2];
+mov.b32 %r0, %t1;
+
+<<< scheduled_frame format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R1, c[0x0][0x28]
+MOV R4, RZ
+IADD3 R1, R1, -0x8, RZ
+STL [R1], R4
+>>>
+mov.u32 %t1, %stacktop;
+mov.b32 %r1, %t1;
+mov.b32 %r4, 0;
+add.u32 %tmp, %r1, 4294967288;
+add.u32 %r1, %tmp, 0;
+add.u32 %ptr, %r1, 0;
+st.local.u32 [%ptr+0], %r4;

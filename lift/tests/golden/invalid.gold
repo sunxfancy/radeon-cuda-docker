@@ -53,16 +53,6 @@ LDC R0, c[0x0][0x160]
 >>>
 error: 0x0: LDC R0, c[0x0][0x160] (argument 0 width 4 [(0, 2)])
 
-<<< unsupported_u16 format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
-LDC.U16 R0, c[0x0][0x160]
->>>
-error: 0x0: LDC.U16 R0, c[0x0][0x160] (LDC type)
-
-<<< unsupported_s16 format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
-LDC.S16 R0, c[0x0][0x160]
->>>
-error: 0x0: LDC.S16 R0, c[0x0][0x160] (LDC type)
-
 <<< unsupported_tensor format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
 HMMA.16816.F32 R0, R2, R4, R6
 >>>

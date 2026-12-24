@@ -140,6 +140,7 @@ impl Emitter<'_> {
         let (base, off) = address(v)?;
         let bytes = match kind {
             "u8" | "s8" => 1,
+            "u16" | "s16" => 2,
             "u64" => 8,
             _ => 4,
         };
@@ -441,6 +442,8 @@ impl Emitter<'_> {
                 if src != "c[0x0][0x118]" {
                     let kind = match s {
                         "LDC.64" => "u64",
+                        "LDC.U16" => "u16",
+                        "LDC.S16" => "s16",
                         "LDC.U8" => "u8",
                         "LDC.S8" => "s8",
                         "LDC" => "u32",
@@ -566,11 +569,15 @@ impl Emitter<'_> {
                     line!("selp.b32 {}, {a}, {b}, {q}", r!(0))
                 }
             }
-            "SGXT" if s == "SGXT.U32" => {
+            "SGXT" if matches!(s, "SGXT" | "SGXT.U32") => {
                 let n = num(get(2)?)?;
                 pass((0..32).contains(&n), "SGXT immediate")?;
                 let a = v!(1);
-                line!("and.b32 {}, {a}, {}", r!(0), (1u32 << n) - 1)
+                if s == "SGXT" {
+                    line!("bfe.s32 {}, {a}, 0, {n}", r!(0))
+                } else {
+                    line!("and.b32 {}, {a}, {}", r!(0), (1u32 << n) - 1)
+                }
             }
             "LDL" | "STL" => {
                 pass(self.frame > 0, "unrecognized local stack frame")?;
@@ -1143,14 +1150,39 @@ pub fn lower(
         !ins.is_empty() && code.map_or(true, |c| c.len() == ins.len() * 16),
         "incomplete SASS",
     )?;
-    // Recognize the fixed-size ptxas stack allocation before translating local addresses.
-    if let Some((_, instruction, _)) = ins.get(1) {
-        if let Some(size) = instruction
-            .strip_prefix("IADD3 R1, R1, -")
-            .and_then(|v| v.strip_suffix(", RZ"))
-        {
-            e.frame = num(size)?;
-            pass((1..=524288).contains(&e.frame), "unsupported stack frame")?;
+    // The scheduler may put independent instructions between loading R1 and
+    // subtracting the frame size. Only inspect the entry's straight-line prefix.
+    if matches!(
+        ins[0].1.as_str(),
+        "MOV R1, c[0x0][0x28]" | "IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]"
+    ) {
+        for (pc, instruction, _) in &ins[1..] {
+            if labels.contains(pc) {
+                break;
+            }
+            if let Some(size) = instruction
+                .strip_prefix("IADD3 R1, R1, -")
+                .and_then(|v| v.strip_suffix(", RZ"))
+            {
+                e.frame = num(size)?;
+                pass((1..=524288).contains(&e.frame), "unsupported stack frame")?;
+                break;
+            }
+            let unguarded = if instruction.starts_with('@') {
+                instruction.split_once(' ').map_or("", |(_, tail)| tail)
+            } else {
+                instruction
+            };
+            let op = unguarded.split_whitespace().next().unwrap_or("");
+            if matches!(
+                op.split('.').next(),
+                Some("BRA" | "BRX" | "CALL" | "RET" | "EXIT")
+            ) || instruction
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "R1")
+            {
+                break;
+            }
         }
     }
     let mut skip_to = 0;
@@ -1201,6 +1233,33 @@ pub fn lower(
         }
         let (op, operands) = op.split_once(' ').unwrap_or((op, ""));
         let x: Vec<_> = operands.split(',').map(str::trim).collect();
+        // A predicated vector-to-uniform transfer selects one participating
+        // lane and broadcasts its value even to lanes whose guard was false.
+        if op == "R2UR" && x.len() == 2 {
+            pass(
+                x[0].starts_with("UR") && x[1].starts_with('R'),
+                "R2UR registers",
+            )?;
+            let src = reg(x[1])?;
+            let dst = reg(x[0])?;
+            if dst == "0" {
+                continue;
+            }
+            e.line("activemask.b32 %carry".into());
+            let mask = if guard.is_empty() {
+                "%carry"
+            } else {
+                let q = pred(&guard[1..])?;
+                e.line(format!("vote.sync.ballot.b32 %nt, {q}, %carry"));
+                "%nt"
+            };
+            e.line(format!("brev.b32 %tmp, {mask}"));
+            e.line("clz.b32 %tmp, %tmp".into());
+            e.line(format!("shfl.sync.idx.b32 %ptr, {src}, %tmp, 31, %carry"));
+            e.line(format!("setp.ne.u32 %cond, {mask}, 0"));
+            e.line(format!("@%cond mov.b32 {dst}, %ptr"));
+            continue;
+        }
         if !guard.is_empty() {
             let p = pred(&guard[1..])?;
             let neg = if let Some(s) = p.strip_prefix('!') {
