@@ -34,8 +34,7 @@ case $mode in install|check|remove) ;; *) fail 'Invalid mode';; esac
 # ELF machine numbers used to check the bundle below.
 case $(uname -sm) in
     'Linux x86_64') machine=62 ;;
-    'Linux aarch64') machine=183 ;;
-    *) fail 'Expected Linux x86_64 or aarch64' ;;
+    *) fail 'Expected Linux x86_64' ;;
 esac
 for tool in docker dockerd jq systemctl; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 # Always use the local engine, whatever context or DOCKER_HOST is set.

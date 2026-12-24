@@ -19,7 +19,7 @@ Build the runtime, lifter and hook on Linux or WSL2. Without options this
 makes a debug build for the current CPU.
 
 Options:
-  --arch CPU      x86_64, aarch64 (or arm64), or all. Default: current CPU
+  --arch CPU      x86_64. Default: current CPU
   --release       build with optimizations
   --test          run the Python, Rust and hook tests. Hook tests are
                   skipped when building for a different CPU
@@ -41,7 +41,7 @@ dpkg-deb. See docs/packages.md for the install commands.
 
 Examples:
   bash tools/build.sh --test
-  bash tools/build.sh --arch all --package --test
+  bash tools/build.sh --arch x86_64 --package --test
   bash tools/build.sh --arch x86_64 --bundle-deps
 EOF
 }
@@ -56,7 +56,7 @@ clean=no
 mode=online
 while (($#)); do
     case $1 in
-        --arch) arch=${2:?expected x86_64 or aarch64}; shift ;;
+        --arch) arch=${2:?expected x86_64}; shift ;;
         --release) profile=release ;;
         --test) test=yes ;;
         --package) package=yes; profile=release ;;
@@ -76,9 +76,7 @@ if [[ $clean == yes ]]; then
     if [[ $test == no && $package == no && $profile == debug ]]; then exit; fi
 fi
 case $arch in
-    all) targets=(x86_64 aarch64) ;;
-    arm64|aarch64) targets=(aarch64) ;;
-    x86_64) targets=(x86_64) ;;
+    all|x86_64) targets=(x86_64) ;;
     *) echo 'Invalid architecture' >&2; exit 2 ;;
 esac
 # In WSL, fall back to the Windows Cargo if Linux Cargo is not installed.
@@ -95,11 +93,10 @@ fi
 flags=()
 [[ $profile == debug ]] || flags+=(--release)
 # rust-lld ships with Rust, so linking needs no musl toolchain.
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 if [[ $cargo == cargo.exe ]]; then
     # WSL passes only the variables named in WSLENV to Windows programs.
-    export WSLENV="CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:${WSLENV:-}"
+    export WSLENV="CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:${WSLENV:-}"
 fi
 for cpu in "${targets[@]}"; do
     for crate in runtime lift; do

@@ -7,16 +7,15 @@
 | ZIP | 平台 | 依赖来源 |
 | --- | --- | --- |
 | `radeon-cuda-docker-<版本>-x86_64.zip` | Linux 和 Windows WSL2 | 随包归档，也可提供本地依赖 |
-| `radeon-cuda-docker-<版本>-arm64.zip` | Linux 和 Windows WSL2 | 实验性，内置 ARM64 依赖 |
 
-同一 CPU 架构在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原来的四个分平台包和旧版安装脚本。以下新参数仅适用于新版脚本与对应的 ZIP。
+x86-64 在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原来的四个分平台包和旧版安装脚本。以下新参数仅适用于新版脚本与对应的 ZIP。
 
 - 本地 ZIP 可用 `./install-radeon-cuda.ps1 -PackagePath ./包名.zip -Check` 或 `bash install-radeon-cuda.sh --package-path ./包名.zip --check` 验证。发布脚本检查版本与摘要。手动解压时直接使用包内 installer 目录下的脚本。
 - 本地依赖目录使用 `-DepsDir /opt/rcd-deps` 或 `--deps-dir /opt/rcd-deps`，需提供下文目录结构。Windows 下填写 WSL Ubuntu 内的绝对路径。未指定时先查找解压目录中的 deps/，再使用随包提供的 x86-64 归档。
 
 ## 从 GitHub Release 安装（x86-64）
 
-下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。两种架构均内置依赖。
+下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -81,36 +80,34 @@ docker run --rm --runtime=radeon-cuda IMAGE python -c "import torch; print(torch
 
 ## 从源码仓库构建
 
-在 Ubuntu 24.04 x86-64 上通过 rustup 安装稳定版 Rust。在实际运行 Cargo 的系统上安装两个目标。WSL 中找不到 Linux Cargo 时，脚本会尝试使用 cargo.exe。
+在 Ubuntu 24.04 x86-64 上通过 rustup 安装稳定版 Rust。在实际运行 Cargo 的系统上安装 x86_64 musl 目标。WSL 中找不到 Linux Cargo 时，脚本会尝试使用 cargo.exe。
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential cmake clang python3 curl dpkg g++-aarch64-linux-gnu
-rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-bash tools/build.sh --arch all --package --test
+sudo apt-get install build-essential cmake clang python3 curl dpkg
+rustup target add x86_64-unknown-linux-musl
+bash tools/build.sh --arch x86_64 --package --test
 python3 tools/verify_packages.py
 ```
 
 完成工具链配置后，也可在 PowerShell 7 中启动构建
 
 ```powershell
-./tools/build.ps1 -Arch all -Package -Test
+./tools/build.ps1 -Arch x86_64 -Package -Test
 ```
 
-安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本要求同时存在两个标准 ZIP。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
+安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本校验标准 x86_64 ZIP。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
 
 | Bash 参数 | PowerShell 参数 | 用途 |
 | --- | --- | --- |
-| `--arch arm64` | `-Arch arm64` | 为单一 CPU 架构构建 Linux 和 WSL2 两个包，也可指定 x86_64。 |
 | `--offline` | `-Offline` | 构建时使用已准备好的 Cargo 和 build/pack-cache 缓存。安装时仍可能联网。 |
 | `--bundle-deps --arch x86_64` | `-BundleDeps -Arch x86_64` | 将锁定的第三方归档打进私用离线包。目标机仍需具备系统依赖。 |
 | `--clean` | `-Clean` | 删除 build/rcd，保留下载缓存。 |
 
 完整离线安装尚未验证。重新分发第三方依赖前，请查阅相应许可条款。
 
-## 本地依赖与实验性 ARM64
+## 本地依赖目录
 
-构建 ARM64 包时，将下列目录置于 tar 归档根目录，保存为 `build/pack-cache/arm64-deps.tar.gz` 或通过 `RCD_ARM64_DEPS_ARCHIVE` 指定路径。发布构建从仓库变量 `RCD_ARM64_DEPS_URL` 和 `RCD_ARM64_DEPS_SHA256` 读取 HTTPS 地址和摘要。安装器读取包内副本。归档须保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
 
 ```text
 deps/
@@ -118,11 +115,9 @@ deps/
 │   ├── zluda/
 │   ├── opt/rocm-7.2.1/
 │   ├── deps/
-│   └── noble/                 # ld-linux-aarch64.so.1 or ld-linux-x86-64.so.2 + glibc
+│   └── noble/                 # ld-linux-x86-64.so.2 + glibc
 ├── blas/opt/rocm-7.2.1/
 ├── dnn/opt/rocm-7.2.1/
 ├── aot/lib/                   # AOTriton 0.15 + GPU images
 └── hook/bin/                  # ptxas, nvdisasm, cuobjdump
 ```
-
-两个平台均未完成 ARM64 GPU 实测，WSL2 还需要 ARM64 DXG 支持。如果预检提示架构不匹配，请先核对 Docker 引擎的 CPU 架构与包名。

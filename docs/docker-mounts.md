@@ -6,7 +6,7 @@ This guide covers installations from a release ZIP. To use the same image and la
 
 ## Where the installer puts the files
 
-1. For online x86-64 installations, the installer caches archives in `~/.cache/radeon-cuda/` on Linux or in WSL Ubuntu. It verifies the archives and assembles the dependency tree. ARM64 requires local dependencies. See the [installation guide](packages.md).
+1. The installer verifies bundled archives before assembling the dependency tree. See the [installation guide](packages.md).
 2. The installer deploys that tree to `/var/lib/docker/radeon-cuda/native/` **as seen by dockerd**. On Windows, Ubuntu and Docker Desktop have different filesystem views. The deployment script accesses the engine's root through `/proc/<dockerd PID>/root`. See the [Desktop deployment script](../installer/deploy-runtime.sh).
 3. The installer registers an OCI runtime named `radeon-cuda`. Docker Desktop uses `/var/lib/docker/radeon-cuda/runtime`. Native Linux uses `/var/lib/docker/radeon-cuda/native/runtime`. See the [Linux installer](../installer/native-linux.sh).
 

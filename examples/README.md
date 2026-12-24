@@ -4,7 +4,7 @@
 
 Start with the two tiny kernels. They need no weights, host PyTorch or CUDA Toolkit. Use a **source checkout** for these examples and install the runtime separately. Run all commands from the repository root, one directory above this README.
 
-Tested on an x86-64 R9700 host with Windows PowerShell 7, Docker Desktop Linux containers and WSL2 Ubuntu. Use Python 3.11+ and the Docker CLI. The probes use Linux `cc` (install `build-essential` in Ubuntu). On Windows the runner calls `wsl.exe -d Ubuntu`; keep the checkout on a shared Windows drive. Native Linux uses local `cc` and may require `python3` in place of `python`. ARM64 is outside this walkthrough.
+Tested on an x86-64 R9700 host with Windows PowerShell 7, Docker Desktop Linux containers and WSL2 Ubuntu. Use Python 3.11+ and the Docker CLI. The probes use Linux `cc` (install `build-essential` in Ubuntu). On Windows the runner calls `wsl.exe -d Ubuntu`; keep the checkout on a shared Windows drive. Native Linux uses local `cc` and may require `python3` in place of `python`.
 
 ## 1. Check registration and run PTX
 

@@ -6,7 +6,7 @@
 
 ## 安装时放在哪里
 
-1. x86-64 在线安装时，安装器在 Linux 或 WSL Ubuntu 的 `~/.cache/radeon-cuda/` 缓存下载的归档，校验后组装依赖目录。ARM64 的本地依赖要求见[安装说明](packages.cn.md)。
+1. 安装器校验包内归档后组装依赖目录。见[安装说明](packages.cn.md)。
 2. 安装器将组装好的文件部署到 **dockerd 所见的** `/var/lib/docker/radeon-cuda/native/`。Windows 上 Ubuntu 和 Docker Desktop 的文件系统视图不同。[Desktop 部署脚本](../installer/deploy-runtime.sh)通过 `/proc/<dockerd PID>/root` 访问引擎的根目录。
 3. 安装器向 Docker 注册名为 `radeon-cuda` 的 OCI runtime。Desktop 使用 `/var/lib/docker/radeon-cuda/runtime`，[原生 Linux 安装器](../installer/native-linux.sh)使用 `/var/lib/docker/radeon-cuda/native/runtime`。
 

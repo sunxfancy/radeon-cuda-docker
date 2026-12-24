@@ -54,7 +54,7 @@ CUDA API 和机器指令的覆盖仍有限。不同框架版本也可能选择�
 
 ## 快速开始
 
-先按[安装指南](docs/packages.cn.md)注册 Runtime。推荐从 x86-64 Windows、WSL2 和 Docker Desktop 开始。原生 Linux 和 ARM64 的验证范围见安装指南。请只运行[可信镜像和内核](SECURITY.cn.md)。
+先按[安装指南](docs/packages.cn.md)注册 Runtime。推荐从 x86-64 Windows、WSL2 和 Docker Desktop 开始。原生 Linux 的验证范围见安装指南。请只运行[可信镜像和内核](SECURITY.cn.md)。
 
 **第一个实验建议跑 PTX。** 在源码仓库根目录执行以下命令。宿主机需要 Python 3.11+，Linux 或 WSL Ubuntu 需要 `cc`。无需下载模型或安装 CUDA Toolkit。
 

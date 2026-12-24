@@ -87,11 +87,7 @@ translate: ;
     if(write(t,buf,n)!=(ssize_t)n) goto done;
     char *normal[]={"/hook/bin/rcd-het","--worker","--memfd",(char*)kernel,NULL};
     char *noble[]={
-#if defined(__aarch64__)
-        "/rcd/noble/ld-linux-aarch64.so.1",
-#else
         "/rcd/noble/ld-linux-x86-64.so.2",
-#endif
         "--library-path",
         "/rcd/noble","/hook/bin/rcd-het","--worker","--memfd",(char*)kernel,NULL};
     char **argv=access(noble[0],X_OK)==0 ? noble : normal;
