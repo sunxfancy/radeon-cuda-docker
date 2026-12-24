@@ -2,5 +2,7 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: "/"
+    # GitHub reads this file from the default branch (main) only.
+    target-branch: dev
     schedule:
       interval: monthly
