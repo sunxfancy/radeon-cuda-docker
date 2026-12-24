@@ -165,3 +165,48 @@ tex.1d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4}];
 mov.b32 %r7, %t1;
 add.u32 %tmp, %r7, 1;
 add.u32 %r6, %tmp, 0;
+
+<<< packed_halfwords format=sass arch=sm80 kernel=probe args=2,2 shared=32 expect=body
+ULDC UR8, c[0x0][0x160]
+LDS.U8 R0, [R3+UR8+0x2]
+>>>
+ld.param.u16 %t1, [arg0];
+ld.param.u16 %t2, [arg1];
+shl.b32 %t2, %t2, 16;
+or.b32 %t1, %t1, %t2;
+mov.b32 %u8, %t1;
+mad.lo.u32 %ptr, %r3, 1, %smem;
+add.u32 %ptr, %ptr, %u8;
+ld.shared.u8 %r0, [%ptr+2];
+
+<<< predicate_mask_conversion format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+R2P PR, R6, 0x5
+UP2UR UR19, UPR, URZ, 0x3
+>>>
+and.b32 %tmp, %r6, 1;
+setp.ne.u32 %p0, %tmp, 0;
+and.b32 %tmp, %r6, 4;
+setp.ne.u32 %p2, %tmp, 0;
+mov.u32 %u19, 0;
+@%q0 or.b32 %u19, %u19, 1;
+@%q1 or.b32 %u19, %u19, 2;
+
+<<< float_round_and_compare format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FRND.TRUNC R1, R2
+FRND.F64 R4, R6
+DSETP.GTU.AND P0, PT, R2, R4, PT
+I2F.U8 R3, R2.B3
+I2F.U16 R1, R0.H1
+>>>
+cvt.rzi.f32.f32 %r1, %r2;
+mov.b64 %wide, {%r6, %r7};
+cvt.rni.f64.f64 %wide, %wide;
+mov.b64 {%r4, %r5}, %wide;
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+setp.gtu.f64 %p0, %prod, %wide;
+bfe.u32 %tmp, %r2, 24, 8;
+cvt.rn.f32.u32 %r3, %tmp;
+bfe.u32 %tmp, %r0, 16, 16;
+cvt.rn.f32.u32 %r1, %tmp;

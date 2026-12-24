@@ -205,6 +205,22 @@ impl Emitter<'_> {
             self.line(format!("add.u32 %ptr, %ptr, {}", offset as u32));
             self.line(format!("ld.local.{kind} {dest}, [%ptr]"));
         } else {
+            // A word load may cover two consecutive halfword parameters.
+            if bytes == 4 {
+                if let Some(low) = self.args.windows(2).position(|pair| {
+                    pair[0].start == offset
+                        && pair[0].size == 2
+                        && pair[1].start == offset + 2
+                        && pair[1].size == 2
+                }) {
+                    let high = self.temp();
+                    self.line(format!("ld.param.u16 {dest}, [arg{low}]"));
+                    self.line(format!("ld.param.u16 {high}, [arg{}]", low + 1));
+                    self.line(format!("shl.b32 {high}, {high}, 16"));
+                    self.line(format!("or.b32 {dest}, {dest}, {high}"));
+                    return Ok(dest);
+                }
+            }
             // ptxas combines adjacent 32-bit parameters into one load.
             if bytes == 8 && self.args.iter().any(|a| a.start + a.size == offset + 4) {
                 let mut halves = Vec::new();
@@ -603,6 +619,30 @@ impl Emitter<'_> {
                 }
                 line!("add.u32 {}, %tmp, {c}", r!(0))
             }
+            "DSETP" if matches!(x, [_, "PT", _, _, "PT"]) && s.ends_with(".AND") => {
+                let cmp = s.split('.').nth(1).unwrap_or("").to_ascii_lowercase();
+                pass(
+                    matches!(
+                        cmp.as_str(),
+                        "eq" | "ne"
+                            | "lt"
+                            | "le"
+                            | "gt"
+                            | "ge"
+                            | "equ"
+                            | "neu"
+                            | "ltu"
+                            | "leu"
+                            | "gtu"
+                            | "geu"
+                    ),
+                    "double comparison",
+                )?;
+                let a = self.double_operand(get(2)?)?;
+                line!("mov.b64 %prod, {a}");
+                let b = self.double_operand(get(3)?)?;
+                line!("setp.{cmp}.f64 {}, %prod, {b}", r!(0));
+            }
             "ISETP" | "FSETP" => {
                 let float = root == "FSETP";
                 let cmp = s
@@ -830,12 +870,29 @@ impl Emitter<'_> {
                     line!("mov.b32 {}, %tmp", r!(j - 1))
                 }
             }
-            "P2R" if get(2)? == "RZ" => {
+            "R2P" if matches!(x, ["PR", _, _]) && op == "R2P" => {
+                let src = r!(1);
+                let mask = num(get(2)?)?;
+                pass((0..128).contains(&mask), "predicate mask")?;
+                for bit in 0..7 {
+                    if mask & (1 << bit) != 0 {
+                        line!("and.b32 %tmp, {src}, {}", 1 << bit);
+                        line!("setp.ne.u32 %p{bit}, %tmp, 0");
+                    }
+                }
+            }
+            "P2R" | "P2UR"
+                if matches!(
+                    (op, x),
+                    ("P2R", [_, "PR", "RZ", _]) | ("UP2UR", [_, "UPR", "URZ", _])
+                ) =>
+            {
+                let bank = if op == "UP2UR" { "q" } else { "p" };
                 let mask = num(get(3)?)?;
                 line!("mov.u32 {}, 0", r!(0));
                 for bit in 0..7 {
                     if mask & (1 << bit) != 0 {
-                        line!("@%p{bit} or.b32 {}, {}, {}", r!(0), r!(0), 1 << bit)
+                        line!("@%{bank}{bit} or.b32 {}, {}, {}", r!(0), r!(0), 1 << bit)
                     }
                 }
             }
@@ -932,7 +989,15 @@ impl Emitter<'_> {
                 let shared = root.ends_with('S');
                 let t = get(usize::from(!load))?;
                 let mem = get(usize::from(load))?.trim_matches(['[', ']']);
-                let (base, off) = address(mem)?;
+                let (base, uniform, off) =
+                    if let Some((r, _)) = mem.split_once("+UR").filter(|_| shared) {
+                        let rest = &mem[r.len() + 1..];
+                        let (ur, off) = address(rest)?;
+                        (r, Some(reg(ur)?), off)
+                    } else {
+                        let (r, off) = address(mem)?;
+                        (r, None, off)
+                    };
                 let space = if shared { "shared" } else { "global" };
                 let adr = if shared {
                     self.shared = true;
@@ -941,6 +1006,9 @@ impl Emitter<'_> {
                         line!("mov.u32 %ptr, %smem")
                     } else {
                         line!("mad.lo.u32 %ptr, {}, {}, %smem", reg(r)?, num(m)?)
+                    }
+                    if let Some(ur) = uniform {
+                        line!("add.u32 %ptr, %ptr, {ur}");
                     }
                     "%ptr"
                 } else {
@@ -990,6 +1058,39 @@ impl Emitter<'_> {
             }
             "HFMA2" if s.ends_with(".MMA") && get(1)? == "-RZ" && get(2)? == "RZ" => {
                 line!("mov.b32 {}, {}", r!(0), self.raw)
+            }
+            "FRND" => {
+                let mut rnd = "rni";
+                let mut ty = "f32";
+                let mut ftz = "";
+                for modifier in s.split('.').skip(1) {
+                    match modifier {
+                        "F64" => ty = "f64",
+                        "FTZ" => ftz = ".ftz",
+                        "TRUNC" => rnd = "rzi",
+                        "FLOOR" => rnd = "rmi",
+                        "CEIL" => rnd = "rpi",
+                        _ => return Err("FRND modifier".into()),
+                    }
+                }
+                if ty == "f64" {
+                    pass(ftz.is_empty(), "double FTZ")?;
+                    let src = self.double_operand(get(1)?)?;
+                    line!("cvt.{rnd}.f64.f64 %wide, {src}");
+                    line!("mov.b64 {}, %wide", pair(get(0)?)?);
+                } else {
+                    line!("cvt.{rnd}{ftz}.f32.f32 {}, {}", r!(0), f!(1));
+                }
+            }
+            "I2F" if matches!(s, "I2F.U8" | "I2F.U16") && get(1)?.contains('.') => {
+                let (src, selector) = get(1)?.split_once('.').ok_or("I2F selector")?;
+                let (width, lane) = match (s, selector.as_bytes()) {
+                    ("I2F.U8", [b'B', n @ b'0'..=b'3']) => (8, n - b'0'),
+                    ("I2F.U16", [b'H', n @ b'0'..=b'1']) => (16, n - b'0'),
+                    _ => return Err("I2F selector".into()),
+                };
+                line!("bfe.u32 %tmp, {}, {}, {width}", reg(src)?, width * lane);
+                line!("cvt.rn.f32.u32 {}, %tmp", r!(0));
             }
             "I2F" => {
                 let ty = if s.contains(".U32") {
