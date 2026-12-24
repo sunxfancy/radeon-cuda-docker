@@ -6,11 +6,11 @@ From the repository root on x86-64 Linux or WSL, with Python 3.12+:
     python3 tools/verify_packages.py
 
 dist/SHA256SUMS must list two shared ZIPs for
-x86-64 and ARM64. Packages that contain dependencies are not accepted.
+x86-64 and ARM64. The x86-64 ZIP includes pinned runtime dependencies.
 
 For each archive this checks:
     - the archive checksum and the platform and CPU in package.json
-    - that no download cache or .local directory was included
+    - that the x86-64 ZIP includes its dependency cache
     - the checksum and ELF architecture of every payload file
     - that installer/prepare.py --check accepts a usable package
     - that it rejects a wrong CPU, missing ARM64 deps/ and a damaged file
@@ -32,11 +32,15 @@ import zipfile
 argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
 
 # Check both platform entry points in each shared archive.
+def archive_digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
 seen = set()
 for line in Path('dist/SHA256SUMS').read_text().splitlines():
     digest, name = line.split()
     archive = Path('dist')/name
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    assert archive_digest(archive) == digest
     if name in ('install-radeon-cuda.sh','install-radeon-cuda.ps1'):
         continue
     with tempfile.TemporaryDirectory() as tmp:
@@ -48,10 +52,12 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
         arch = {'x86_64':'x86_64','aarch64':'arm64'}[cpu]
         assert name == f"radeon-cuda-docker-{meta['version']}-{arch}.zip"
         assert root.name == archive.stem
-        assert meta['platforms'] == ['linux','wsl2'] and not meta['bundled_dependencies']
+        assert meta['platforms'] == ['linux','wsl2'] and meta['bundled_dependencies']
         for suffix in ('sh','ps1'):
             assert (root/'installer'/('install-radeon-cuda.'+suffix)).is_file()
-        assert not (root/'cache').exists()
+        assert (root/'cache').is_dir()
+        if cpu == 'aarch64':
+            assert archive_digest(root/'cache/arm64-deps.tar.gz') == meta['arm64_dependencies_sha256']
         assert not (root/'.local').exists()
         assert {'runtime','hook/bin/rcd-het','hook/libcuda.so.1','aot/lib/flash.so'} <= meta['sha256'].keys()
         for path,checksum in meta['sha256'].items():
@@ -67,8 +73,6 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
             result = subprocess.run(cmd,cwd=root,capture_output=True,text=True)
             if cpu != platform.machine():
                 assert result.returncode and 'Package requires' in result.stderr, result.stderr
-            elif cpu == 'aarch64':
-                assert result.returncode and 'deps/' in result.stderr, result.stderr
             else:
                 assert result.returncode == 0, result.stderr
                 result = subprocess.run(cmd+['--deps-dir','missing'],cwd=root,capture_output=True,text=True)

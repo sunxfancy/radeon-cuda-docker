@@ -123,7 +123,7 @@ try {
             foreach ($item in $files) {
                 if (!(Test-Path -LiteralPath ".local/$item" -PathType Leaf)) {throw "Missing .local/$item. See runtime/README.md"}
             }
-            foreach($volume in 'rcd-wsl-721-zluda-ddfd719e-1223','rcd-python312-v1','rcd-blas-721','rcd-dnn-721'){
+            foreach($volume in 'rcd-wsl-721-zluda-caa2cea','rcd-python312-v1','rcd-blas-721','rcd-dnn-721'){
                 $source=docker volume inspect --format '{{.Mountpoint}}' $volume
                 if ($LASTEXITCODE -or $source -ne "/var/lib/docker/volumes/$volume/_data"){throw "Missing local dependency $volume"}
             }

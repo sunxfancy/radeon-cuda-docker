@@ -10,7 +10,7 @@ try {
     }
 
     $image='nvidia/cuda:12.8.1-base-ubuntu24.04'
-    $volume='rcd-wsl-721-zluda-ddfd719e-1223:/rcd:ro'
+    $volume='rcd-wsl-721-zluda-caa2cea:/rcd:ro'
     $libs='/hook:/rcd/zluda:/rcd/opt/rocm-7.2.1/lib:/rcd/opt/rocm/lib:/usr/lib/wsl/lib:/rcd/deps:/usr/local/cuda/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64'
     $gpu=@('--rm','--network=none','--device=/dev/dxg','-v','/usr/lib/wsl/lib:/usr/lib/wsl/lib:ro',
            '-v',$volume,'-e','HSA_ENABLE_DXG_DETECTION=1','-e',"LD_LIBRARY_PATH=$libs",
@@ -21,8 +21,8 @@ try {
     if ($LASTEXITCODE) { throw 'See .local/audit.log' }
     wsl -d Ubuntu -- python3 tools/api_inventory.py .local/app/libcudart.so.12 .local/app/driver.elf .local/inventory .local/audit.log
     if ($LASTEXITCODE) { throw 'Inventory failed' }
-    if (Test-Path .local/zsrc/.git) {
-        python hook/tools/zluda_routes.py .local/zsrc --check
+    if (Test-Path vendor/ZLUDA/.git) {
+        python hook/tools/zluda_routes.py vendor/ZLUDA --check
         if ($LASTEXITCODE) { throw 'ZLUDA route snapshot differs' }
     }
     wsl -d Ubuntu -- python3 hook/tools/generate_api.py --check

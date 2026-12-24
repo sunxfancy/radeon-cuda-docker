@@ -4,7 +4,7 @@ param(
     [ValidateSet('hetgpu','nbas','rust')][string]$Lifter = 'nbas',
     [Parameter(Mandatory,Position=0)][string]$Image,
     [Parameter(Position=1,ValueFromRemainingArguments)][string[]]$Command,
-    [string]$Volume = 'rcd-wsl-721-zluda-ddfd719e-1223'
+    [string]$Volume = 'rcd-wsl-721-zluda-caa2cea'
 )
 $ErrorActionPreference = 'Stop'
 if ($Volume -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]+$') { throw 'Expected a Docker volume name' }

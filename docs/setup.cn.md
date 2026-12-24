@@ -33,7 +33,7 @@ sudo apt-get install build-essential cmake clang python3 binutils libdrm2 libdrm
 
 如果本地没有 `nvidia/cuda:12.8.1-base-ubuntu24.04`，脚本会自动拉取。随后下载 [runtime.lock.json](../tools/packages/runtime.lock.json) 中列出的七个归档文件，核对其确切大小和 SHA-256 哈希，再直接解包，不运行软件包自带的安装脚本。基础镜像按标签选择，WSL 库来自你本机的安装。该清单只锁定这七个归档文件。
 
-默认卷名为 `rcd-wsl-721-zluda-ddfd719e-1223`。如果卷已存在，脚本只做测试，不会覆盖。安装过程需要联网，测试容器则在禁用网络的状态下运行。使用另一个卷可以隔离实验环境。
+默认卷名为 `rcd-wsl-721-zluda-caa2cea`。如果卷已存在，脚本只做测试，不会覆盖。安装过程需要联网，测试容器则在禁用网络的状态下运行。使用另一个卷可以隔离实验环境。
 
 ```powershell
 python tools/packages/fetch_runtime.py

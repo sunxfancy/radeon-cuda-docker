@@ -7,8 +7,8 @@ if grep -qi microsoft /proc/sys/kernel/osrelease && [[ " $* " != *" --help "* ]]
     exit 1
 fi
 case $(uname -sm) in
-    'Linux x86_64') arch=x86_64; sha='@SHA256_x86_64@' ;;
-    'Linux aarch64') arch=arm64; sha='@SHA256_arm64@' ;;
+    'Linux x86_64') arch=x86_64; sha='@SHA256_x86_64@'; parts=@PARTS_x86_64@ ;;
+    'Linux aarch64') arch=arm64; sha='@SHA256_arm64@'; parts=@PARTS_arm64@ ;;
     *) echo 'Expected Linux x86_64 or aarch64' >&2; exit 1 ;;
 esac
 [[ $sha =~ ^[a-f0-9]{64}$ ]] || { echo 'Download install-radeon-cuda.sh from GitHub Releases' >&2; exit 1; }
@@ -20,8 +20,13 @@ if [[ ${1:-} == --package-path ]]; then
     cp -- "$2" "$archive"
     shift 2
 else
-    curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL \
-        "https://github.com/sunxfancy/radeon-cuda-docker/releases/download/v$version/$name.zip" -o "$archive"
+    url="https://github.com/sunxfancy/radeon-cuda-docker/releases/download/v$version/$name.zip"
+    for ((i=1; i<=parts; ++i)); do
+        suffix=''
+        if ((parts > 1)); then printf -v suffix '.part%03d' "$i"; fi
+        curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL "$url$suffix" -o "$tmp/chunk"
+        cat "$tmp/chunk" >> "$archive"
+    done
 fi
 printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
 python3 -m zipfile -e "$archive" "$tmp"

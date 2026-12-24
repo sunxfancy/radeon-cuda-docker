@@ -1,9 +1,9 @@
 [
   {
     "file": "z.tar.gz",
-    "url": "https://github.com/vosen/ZLUDA/releases/download/v7-preview.24/zluda-linux-ddfd719e.tar.gz",
-    "sha256": "19fa1f6b27ffc4d9ed81c838f2dbd5034d87e5861d7f5fcde6d33bbd6e0222f9",
-    "size": 41857745
+    "url": "https://github.com/sunxfancy/ZLUDA/releases/download/v7-preview.24-rcd.1/zluda-linux-caa2cea.tar.gz",
+    "sha256": "3cb89bd12c4505ab4c7d8070bcd108ef80163c911063e251e2259957ab8aefe7",
+    "size": 42645704
   },
   {
     "file": "dx.deb",

@@ -19,6 +19,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang g++-aarch64-linux-gnu jq
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - name: Fetch the prepared ARM64 build dependency archive
+        env:
+          DEPS_URL: ${{ vars.RCD_ARM64_DEPS_URL }}
+          DEPS_SHA256: ${{ vars.RCD_ARM64_DEPS_SHA256 }}
+        run: |
+          [[ $DEPS_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p build/pack-cache
+          curl --fail --location --proto '=https' --proto-redir '=https' --output build/pack-cache/arm64-deps.tar.gz "$DEPS_URL"
+          echo "$DEPS_SHA256  build/pack-cache/arm64-deps.tar.gz" | sha256sum --check
       - run: |
           python3 tools/check_repo.py
           python3 installer/test-native.py
@@ -36,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: packages
-          path: dist/
+          path: dist/publish/
           if-no-files-found: error
 
   publish:
@@ -57,6 +66,6 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "radeon-cuda-docker $GITHUB_REF_NAME" --draft \
-            --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 or .sh for native Linux on x86-64 or ARM64. Both platforms use the same ZIP per CPU. ARM64 requires local dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
-            SHA256SUMS install-radeon-cuda.* *-x86_64.zip *-arm64.zip
+            --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 or .sh for native Linux on x86-64 or ARM64. Both platforms use the same ZIP per CPU. Both CPU packages include dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
+            SHA256SUMS install-radeon-cuda.* *-x86_64.zip* *-arm64.zip*
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -7,7 +7,7 @@ Some probes require local weights, SDK tools or historical fixtures. Start with 
 
 ## Cross-framework validation on WSL2
 
-The pinned test machine uses a Radeon AI PRO R9700, ZLUDA ddfd719e,
+The pinned test machine uses a Radeon AI PRO R9700, ZLUDA caa2cea,
 ROCm 7.2.1 and Linux x86-64 Docker images. Use PowerShell 7. The HIP
 routes depend on this provider's native handles. Re-audit the ABI before
 changing the provider. On a prepared checkout with the runtime, CUDA SDK,
@@ -229,8 +229,8 @@ on the prepared machine. The Python CLI above still targets native Linux.
     ./tests/integration/run.ps1 nvidia/cuda:12.8.1-base-ubuntu24.04 /rcd/probe /rcd/store_tid.ptx
     ./tests/integration/run.ps1 nvidia/cuda:12.8.1-base-ubuntu24.04 /rcd/runtime
 
-The local Docker volume rcd-wsl-721-zluda-ddfd719e-1223 is required and mounted
-read-only. It contains ZLUDA 7-preview.24, ROCm 7.2.1 runtime libraries, ROCDXG
+The local Docker volume rcd-wsl-721-zluda-caa2cea is required and mounted
+read-only. It contains ZLUDA v7-preview.24-rcd.1, ROCm 7.2.1 runtime libraries, ROCDXG
 1.2.2, auxiliary Linux libraries, probes and an Ubuntu 24.04 dynamic loader.
 The launcher disables networking. Create this volume with ./tests/integration/setup/setup-runtime.ps1.
 
@@ -325,14 +325,14 @@ Only the explicit-stream _ptsz path has this workaround.
 
 For source verification run these commands from the project root after runtime setup.
 
-    git clone --depth 1 --branch v7-preview.24 https://github.com/vosen/ZLUDA.git .local/zsrc
+    git submodule update --init vendor/ZLUDA
     ./tests/integration/audit.ps1
 
 With the checkout present, audit checks the pinned Git objects against
 `hook/tools/zluda_routes.json` and joins each observed lookup to the Linux implementation
 list in `.local/inventory/upstream.csv`. Without a checkout, generation uses
 the checked-in snapshot. To refresh after reviewing an upstream change,
-update REV and run `python hook/tools/zluda_routes.py .local/zsrc` before regenerating.
+update REV and run `python hook/tools/zluda_routes.py vendor/ZLUDA` before regenerating.
 The extractor intersects flags 2 and 0 from zluda_bindgen/src/process_table.rs
 with the Linux groups in zluda/src/lib.rs and our CUDA 7.0 through 12.8 window.
 Listed functions still need numerical validation.

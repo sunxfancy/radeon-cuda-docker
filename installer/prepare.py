@@ -15,11 +15,9 @@ libelf1t64, libnuma1 and libzstd1. The package must match the CPU of this
 machine. A source checkout has no package.json and cannot be used.
 
 Pass --deps-dir DIR for a trusted prepared Linux dependency tree. Otherwise
-use an adjacent deps/ tree, bundled archives or the pinned x86-64 downloads.
-ARM64 requires a local tree. See docs/packages.md.
+use an adjacent deps/ tree or the bundled dependency archives. See docs/packages.md.
 
---check never downloads anything. For online packages it therefore does not
-check the dependencies. It does not test the GPU.
+--check never downloads anything. It verifies the bundled archives or local dependency tree. It does not test the GPU.
 
 Prepared directory:
     runtime, hook/    files from payload/, plus the CUDA command line tools
@@ -127,7 +125,7 @@ def prepare(dst, info, files, system, local):
     check_deps(dst,info['cpu'])
 
 
-def main():
+def main(staging):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('system',choices=['linux','wsl2'],help='target Docker environment')
     parser.add_argument('--deps-dir',type=Path,help='trusted prepared dependency tree')
@@ -137,6 +135,9 @@ def main():
     mode.add_argument('--archive',type=Path,metavar='FILE',help='prepare the files in this new tar archive')
     args = parser.parse_args()
     info = json.loads((ROOT/'package.json').read_text())
+    lock_digest = info.get('runtime_lock_sha256')
+    if lock_digest is not None and sha(ROOT/'tools/packages/runtime.lock.json') != lock_digest:
+        sys.exit('Runtime dependency lock differs from the packaged build')
     cpu = info['cpu']
     if cpu != platform.machine() or args.system not in info['platforms']:
         sys.exit(f"Package requires Linux or WSL2 on {cpu}")
@@ -157,16 +158,21 @@ def main():
         verify(local/'rcd/noble'/loader,cpu)
         check_deps(local,cpu)
     elif cpu=='aarch64':
-        sys.exit('Experimental ARM64 kit requires a trusted ARM64 deps/ tree. See docs/packages.md')
+        archive = ROOT/'cache/arm64-deps.tar.gz'
+        if not archive.is_file() or sha(archive) != info.get('arm64_dependencies_sha256'):
+            sys.exit('Missing or corrupt bundled ARM64 dependencies')
+        if not args.check:
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(staging, filter='data')
+            local = staging
     else:
-        offline = info['bundled_dependencies']
-        for tool in (['dpkg-deb'] if offline else ['curl','dpkg-deb']):
-            if not shutil.which(tool):
-                sys.exit('Missing '+tool)
-        if offline or not args.check:
-            files = acquire(ROOT/'cache' if offline else Path.home()/'.cache/radeon-cuda',GROUPS,offline)
+        if not info['bundled_dependencies']:
+            sys.exit('Missing bundled x86_64 dependencies. Use a complete package or --deps-dir.')
+        if not shutil.which('dpkg-deb'):
+            sys.exit('Missing dpkg-deb')
+        files = acquire(ROOT/'cache', GROUPS, offline=True)
     if args.check:
-        print('Package verified. Online dependencies and GPU execution have not been tested.')
+        print('Package and dependencies verified.')
     elif args.archive:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)/'bundle'
@@ -180,4 +186,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with tempfile.TemporaryDirectory() as tmp:
+        main(Path(tmp))

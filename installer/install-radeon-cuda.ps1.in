@@ -10,8 +10,8 @@ $version = '@VERSION@'
 $cpu = wsl.exe -d docker-desktop -e uname -m
 if ($LASTEXITCODE) { throw 'Start Docker Desktop with WSL2.' }
 switch ($cpu) {
-    'x86_64' { $arch='x86_64'; $sha='@SHA256_x86_64@' }
-    'aarch64' { $arch='arm64'; $sha='@SHA256_arm64@' }
+    'x86_64' { $arch='x86_64'; $sha='@SHA256_x86_64@'; $parts='@PARTS_x86_64@' }
+    'aarch64' { $arch='arm64'; $sha='@SHA256_arm64@'; $parts='@PARTS_arm64@' }
     default { throw "Unsupported CPU: $cpu" }
 }
 if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
@@ -24,7 +24,16 @@ try {
         Copy-Item -LiteralPath $PackagePath -Destination $zip
     } else {
         $url = "https://github.com/sunxfancy/radeon-cuda-docker/releases/download/v$version/$name.zip"
-        Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3
+        $dest = [IO.File]::Create($zip)
+        try {
+            for ($i=1; $i -le [int]$parts; $i++) {
+                $suffix = if ([int]$parts -gt 1) { '.part{0:D3}' -f $i } else { '' }
+                $chunk = Join-Path $tmp 'chunk'
+                Invoke-WebRequest -Uri "$url$suffix" -OutFile $chunk -MaximumRetryCount 3
+                $src = [IO.File]::OpenRead($chunk)
+                try { $src.CopyTo($dest) } finally { $src.Dispose() }
+            }
+        } finally { $dest.Dispose() }
     }
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) { throw 'ZIP SHA256 mismatch' }
     Write-Host "Verified $name.zip"

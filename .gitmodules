@@ -1,0 +1,3 @@
+[submodule "vendor/ZLUDA"]
+	path = vendor/ZLUDA
+	url = https://github.com/sunxfancy/ZLUDA.git

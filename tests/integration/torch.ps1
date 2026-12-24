@@ -31,7 +31,7 @@ $libs = '/rcd/zluda:/rcd/opt/rocm-7.2.1/lib:/rcd/opt/rocm/lib:/usr/lib/wsl/lib:/
 $workloads=$PSScriptRoot
 $cudaTests=(Resolve-Path "$PSScriptRoot/cuda").Path
 $opts = @('run','--rm','--network=none','--device=/dev/dxg','-v','/usr/lib/wsl/lib:/usr/lib/wsl/lib:ro',
-    '-v','rcd-wsl-721-zluda-ddfd719e-1223:/rcd:ro','-v',"${workloads}/pytorch/torch_probe.py:/torch_probe.py:ro",
+    '-v','rcd-wsl-721-zluda-caa2cea:/rcd:ro','-v',"${workloads}/pytorch/torch_probe.py:/torch_probe.py:ro",
     '-e','HSA_ENABLE_DXG_DETECTION=1','-e',"LD_LIBRARY_PATH=$libs")
 if ($Hook) {
     $opts+=@("--shm-size=512m","-e","RCD_CONTEXT_OWNS_MODULES=1","-e","RCD_PER_KERNEL=1")

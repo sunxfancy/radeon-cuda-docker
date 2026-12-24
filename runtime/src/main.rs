@@ -156,7 +156,7 @@ fn configure_gpu(spec: &mut Value, nodes: &[(String, u64, u64)]) -> Result<()> {
         ("/usr/lib/wsl/lib", "/usr/lib/wsl/lib"),
         (
             "/rcd",
-            "/var/lib/docker/volumes/rcd-wsl-721-zluda-ddfd719e-1223/_data",
+            "/var/lib/docker/volumes/rcd-wsl-721-zluda-caa2cea/_data",
         ),
         ("/hook", "hook"),
         ("/rcdpy", "/var/lib/docker/volumes/rcd-python312-v1/_data"),

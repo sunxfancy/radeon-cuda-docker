@@ -6,7 +6,7 @@
 
 ## WSL2 上的跨框架验证
 
-锁定配置的测试机使用 Radeon AI PRO R9700、ZLUDA ddfd719e、ROCm 7.2.1 和 Linux x86-64 Docker 镜像。请使用 PowerShell 7。HIP 路由依赖该 Provider 的原生句柄，更换 Provider 之前请重新审查 ABI。如果仓库环境已按下文备齐运行时、CUDA SDK、BLAS、DNN、图引擎和 AOTriton 等前置条件，请运行
+锁定配置的测试机使用 Radeon AI PRO R9700、ZLUDA caa2cea、ROCm 7.2.1 和 Linux x86-64 Docker 镜像。请使用 PowerShell 7。HIP 路由依赖该 Provider 的原生句柄，更换 Provider 之前请重新审查 ABI。如果仓库环境已按下文备齐运行时、CUDA SDK、BLAS、DNN、图引擎和 AOTriton 等前置条件，请运行
 
     ./tests/integration/setup/setup-hook.ps1
     ./tests/integration/setup/setup-math.ps1
@@ -111,7 +111,7 @@ PowerShell 启动器使用 Docker Desktop 和 /dev/dxg。请在准备好的机�
     ./tests/integration/run.ps1 nvidia/cuda:12.8.1-base-ubuntu24.04 /rcd/probe /rcd/store_tid.ptx
     ./tests/integration/run.ps1 nvidia/cuda:12.8.1-base-ubuntu24.04 /rcd/runtime
 
-必须存在本地 Docker 卷 rcd-wsl-721-zluda-ddfd719e-1223，它会以只读方式挂载。卷中包含 ZLUDA 7-preview.24、ROCm 7.2.1 运行时库、ROCDXG 1.2.2、辅助 Linux 库、测试程序和 Ubuntu 24.04 动态加载器。启动器会禁用网络。请使用 ./tests/integration/setup/setup-runtime.ps1 创建该卷。
+必须存在本地 Docker 卷 rcd-wsl-721-zluda-caa2cea，它会以只读方式挂载。卷中包含 ZLUDA v7-preview.24-rcd.1、ROCm 7.2.1 运行时库、ROCDXG 1.2.2、辅助 Linux 库、测试程序和 Ubuntu 24.04 动态加载器。启动器会禁用网络。请使用 ./tests/integration/setup/setup-runtime.ps1 创建该卷。
 
 NGC vectorAdd（摘要 sha256:7c7540bdf1f942d4fb6db97069fd6c289471b54ac29e3c7fcdf914cf77af7d41）在不注入兼容库时运行失败，使用默认的 Ubuntu 22.04 加载器时也会失败。NobleLoader 会覆盖入口点，通过较新的加载器运行现有的 ELF。未经修改的 vectorAdd 可执行文件两次通过了 50,000 个元素的检查。cuobjdump -lptx 找到了 sm_90 PTX。CUDA 12.8.1 测试程序通过了 256 个线程 ID 的检查和一次 libcudart 内存往返测试。加载仅含 SASS 的 store_tid.cubin 时，在 cuModuleGetFunction 处失败（错误 500）。这项对照测试绕过了恢复流程。-LiftCubin 路径测试通过。
 
@@ -161,10 +161,10 @@ CMake 根据经过审查的快照和 CUDA 头文件生成 `build/hook/generated/
 
 如需核对源码，请在完成运行时安装后，从项目根目录运行以下命令。
 
-    git clone --depth 1 --branch v7-preview.24 https://github.com/vosen/ZLUDA.git .local/zsrc
+    git submodule update --init vendor/ZLUDA
     ./tests/integration/audit.ps1
 
-如果存在该源码目录，审计会将锁定的 Git 对象与 `hook/tools/zluda_routes.json` 核对，并在 `.local/inventory/upstream.csv` 中将观测到的每次查询与 Linux 实现列表关联。如果没有该源码目录，则使用仓库中已提交的快照生成。审查上游变更后如需刷新，请先更新 REV 并运行 `python hook/tools/zluda_routes.py .local/zsrc`，再重新生成。提取器会将 zluda_bindgen/src/process_table.rs 中标志为 2 和 0 的条目，与 zluda/src/lib.rs 中的 Linux 分组以及我们支持的 CUDA 7.0 到 12.8 版本范围取交集。列出的函数仍需进行数值验证。
+如果存在该源码目录，审计会将锁定的 Git 对象与 `hook/tools/zluda_routes.json` 核对，并在 `.local/inventory/upstream.csv` 中将观测到的每次查询与 Linux 实现列表关联。如果没有该源码目录，则使用仓库中已提交的快照生成。审查上游变更后如需刷新，请先更新 REV 并运行 `python hook/tools/zluda_routes.py vendor/ZLUDA`，再重新生成。提取器会将 zluda_bindgen/src/process_table.rs 中标志为 2 和 0 的条目，与 zluda/src/lib.rs 中的 Linux 分组以及我们支持的 CUDA 7.0 到 12.8 版本范围取交集。列出的函数仍需进行数值验证。
 
 ### 在 WSL R9700 上运行 PyTorch CUDA 12.4
 

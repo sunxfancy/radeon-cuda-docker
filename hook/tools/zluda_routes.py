@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-REV = 'ddfd719effbe3d42e1f64347856df7a89466289d'
+REV = 'caa2cea07538d9d60d087d58763a39dc987feb7e'
 OUT = Path(__file__).with_name('zluda_routes.json')
 
 
