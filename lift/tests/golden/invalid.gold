@@ -54,6 +54,6 @@ LDC R0, c[0x0][0x160]
 error: 0x0: LDC R0, c[0x0][0x160] (argument 0 width 4 [(0, 2)])
 
 <<< unsupported_tensor format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
-HMMA.16816.F32 R0, R2, R4, R6
+HMMA.1688.F32 R0, R2, R4, R6
 >>>
-error: 0x0: HMMA.16816.F32 R0, R2, R4, R6 (unsupported HMMA.16816.F32)
+error: 0x0: HMMA.1688.F32 R0, R2, R4, R6 (unsupported HMMA.1688.F32)

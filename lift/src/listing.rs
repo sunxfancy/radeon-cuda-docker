@@ -60,6 +60,10 @@ fn pred(s: &str) -> Res<String> {
         v
     })
 }
+fn fragment(base: &str, count: i64) -> Res<String> {
+    let regs = (0..count).map(|i| next(base, i)).collect::<Res<Vec<_>>>()?;
+    Ok(format!("{{{}}}", regs.join(", ")))
+}
 fn pair(s: &str) -> Res<String> {
     Ok(format!("{{{}, {}}}", reg(s)?, next(s, 1)?))
 }
@@ -538,6 +542,13 @@ impl Emitter<'_> {
                 }
                 line!("trap")
             }
+            "S2UR" if op == "S2UR" && get(1)? == "SR_CLOCKLO" => {
+                line!("activemask.b32 %carry");
+                line!("brev.b32 %tmp, %carry");
+                line!("clz.b32 %tmp, %tmp");
+                line!("mov.u32 %nt, %clock");
+                line!("shfl.sync.idx.b32 {}, %nt, %tmp, 31, %carry", r!(0));
+            }
             "S2R" | "S2UR" => {
                 let src = match get(1)? {
                     "SR_TID.X" => "%tid.x",
@@ -552,6 +563,9 @@ impl Emitter<'_> {
                     _ => return Err("special register".into()),
                 };
                 line!("mov.u32 {}, {src}", r!(0))
+            }
+            "CS2R" if op == "CS2R.32" && get(1)? == "SR_CLOCKLO" => {
+                line!("mov.u32 {}, %clock", r!(0))
             }
             "CS2R" if get(1)? == "SRZ" => line!("mov.b64 {}, 0", pair(get(0)?)?),
             "MOV" => line!("mov.b32 {}, {}", r!(0), v!(1)),
@@ -634,7 +648,9 @@ impl Emitter<'_> {
                         }
                     }
                 }
-                line!("add.u32 {}, %tmp, {c}", r!(0))
+                if !matches!(get(0)?, "RZ" | "URZ") {
+                    line!("add.u32 {}, %tmp, {c}", r!(0));
+                }
             }
             "DSETP" if x.len() == 5 => {
                 let mut fields = s.split('.').skip(1);
@@ -1296,6 +1312,91 @@ impl Emitter<'_> {
             }
             "NANOSLEEP" => line!("nanosleep.u32 {}", v!(0)),
             "ERRBAR" | "CCTL" => line!("membar.gl"),
+            "HMMA" | "IMMA"
+                if matches!(
+                    s,
+                    "HMMA.16816.F32" | "HMMA.16816.F32.BF16" | "IMMA.16832.S8.S8"
+                ) =>
+            {
+                let (kind, a, b) = match s {
+                    "IMMA.16832.S8.S8" => (
+                        "m16n8k32.row.col.s32.s8.s8.s32",
+                        get(1)?.strip_suffix(".ROW").ok_or("A layout")?,
+                        get(2)?.strip_suffix(".COL").ok_or("B layout")?,
+                    ),
+                    "HMMA.16816.F32" => ("m16n8k16.row.col.f32.f16.f16.f32", get(1)?, get(2)?),
+                    _ => ("m16n8k16.row.col.f32.bf16.bf16.f32", get(1)?, get(2)?),
+                };
+                line!(
+                    "mma.sync.aligned.{kind} {}, {}, {}, {}",
+                    fragment(get(0)?, 4)?,
+                    fragment(a, 4)?,
+                    fragment(b, 2)?,
+                    fragment(get(3)?, 4)?
+                );
+            }
+            "LDSM" if matches!(s, "LDSM.16.M88.2" | "LDSM.16.MT88.4") => {
+                let (count, transpose) = if s == "LDSM.16.M88.2" {
+                    (2, "")
+                } else {
+                    (4, ".trans")
+                };
+                let base = get(1)?
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("LDSM address")?;
+                self.shared = true;
+                line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                line!(
+                    "ldmatrix.sync.aligned.m8n8.x{count}{transpose}.shared.b16 {}, [%ptr]",
+                    fragment(get(0)?, count)?
+                );
+            }
+            "RED"
+                if matches!(
+                    s,
+                    "RED.E.ADD.STRONG.GPU"
+                        | "RED.E.ADD.64.STRONG.GPU"
+                        | "RED.E.ADD.F32.FTZ.RN.STRONG.GPU"
+                ) =>
+            {
+                let (base, offset) = address(get(0)?.trim_matches(['[', ']']))?;
+                self.addr64(base.strip_suffix(".64").ok_or("reduction address width")?)?;
+                if s == "RED.E.ADD.64.STRONG.GPU" {
+                    line!("mov.b64 %prod, {}", pair(get(1)?)?);
+                    line!("red.global.add.u64 [%wide{offset:+}], %prod");
+                } else {
+                    let ty = if s.contains(".F32.") { "f32" } else { "u32" };
+                    line!("red.global.add.{ty} [%wide{offset:+}], {}", v!(1));
+                }
+            }
+            "ATOM" | "ATOMG"
+                if matches!(
+                    s,
+                    "ATOM.E.CAS.STRONG.GPU" | "ATOMG.E.CAS.STRONG.GPU" | "ATOM.E.INC.STRONG.GPU"
+                ) && get(0)? == "PT" =>
+            {
+                let (base, offset) = address(get(2)?.trim_matches(['[', ']']))?;
+                self.addr64(base.trim_end_matches(".64"))?;
+                let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
+                let space = if root == "ATOM" { "" } else { ".global" };
+                if s.contains(".CAS.") {
+                    line!(
+                        "atom{space}.cas.b32 {dst}, [%wide{offset:+}], {}, {}",
+                        v!(3),
+                        v!(4)
+                    );
+                } else {
+                    line!("atom{space}.inc.u32 {dst}, [%wide{offset:+}], {}", v!(3));
+                }
+            }
+            "ATOMS" if s == "ATOMS.ADD" => {
+                let (base, offset) = address(get(1)?.trim_matches(['[', ']']))?;
+                self.shared = true;
+                line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                let dst = if get(0)? == "RZ" { self.temp() } else { r!(0) };
+                line!("atom.shared.add.u32 {dst}, [%ptr{offset:+}], {}", v!(2));
+            }
             "ATOMG" if s == "ATOMG.E.INC.STRONG.GPU" && get(0)? == "PT" => {
                 let mem = get(2)?
                     .strip_prefix('[')
@@ -1770,6 +1871,20 @@ mod tests {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn matrix_fragments_offsets_and_atomic_aliases() {
+        assert!(!single("IADD3 RZ, P0, R29, R18, RZ")
+            .unwrap()
+            .contains("add.u32 0,"));
+        let ptx = single("HMMA.16816.F32.BF16 R8, R8, R2, R4").unwrap();
+        assert!(ptx.contains("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%r8, %r9, %r10, %r11}, {%r8, %r9, %r10, %r11}, {%r2, %r3}, {%r4, %r5, %r6, %r7}"));
+        let ptx = single("ATOM.E.CAS.STRONG.GPU PT, R7, [R2+0x4], R6, R7").unwrap();
+        assert!(ptx.contains("atom.cas.b32 %r7, [%wide+4], %r6, %r7"));
+        assert!(single("RED.E.ADD.64.STRONG.GPU [R16.64], R14")
+            .unwrap()
+            .contains("mov.b64 %prod, {%r14, %r15}"));
     }
 
     #[test]
