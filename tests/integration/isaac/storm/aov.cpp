@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #include "pxr/external/boost/python.hpp"
 #include "pxr/usdImaging/usdImagingGL/engine.h"
 #include "pxr/imaging/hd/renderBuffer.h"

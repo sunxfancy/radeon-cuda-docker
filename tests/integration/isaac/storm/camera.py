@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Manual offscreen Hydra Storm camera test for the stock Isaac Sim 6.0.1 image."""
 
 import ctypes

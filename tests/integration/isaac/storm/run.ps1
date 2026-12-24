@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Run explicitly on Windows Docker Desktop with the radeon-cuda runtime.
 param([string]$WorkDir = (Join-Path $PSScriptRoot '../../../../.local/isaac-storm'))
 $ErrorActionPreference = 'Stop'

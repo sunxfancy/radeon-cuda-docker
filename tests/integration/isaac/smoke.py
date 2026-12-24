@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Run with the official Isaac Sim container's /isaac-sim/python.sh."""
 
 import ctypes

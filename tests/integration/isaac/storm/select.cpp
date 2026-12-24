@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #include "pxr/imaging/hgiVulkan/hgi.h"
 #include "pxr/imaging/hgiVulkan/device.h"
 
