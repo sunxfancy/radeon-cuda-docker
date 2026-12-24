@@ -65,6 +65,13 @@ with torch.inference_mode():
     if os.getenv('RCD_NO_CUDNN'):
         torch.backends.cudnn.enabled=False
     model.cuda()
+    if op == 'whisper':
+        # Gather the same weight rows without invoking embedding's CUDA kernel.
+        embedding = model.model.decoder.embed_tokens
+        def lookup_tokens(ids):
+            indices = ids.reshape(-1, 1).expand(-1, embedding.embedding_dim)
+            return embedding.weight.gather(0, indices).reshape(*ids.shape, embedding.embedding_dim)
+        embedding.forward = lookup_tokens
     y=model(**{k:v.cuda() for k,v in inputs.items()})[0]
     assert y.is_cuda
     out=y.cpu()
