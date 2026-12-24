@@ -7,7 +7,7 @@ mod alu;
 mod tensor;
 #[path = "vector.rs"]
 mod vector;
-use object::{Object, ObjectSection};
+use object::{Object, ObjectSection, ObjectSymbol};
 use std::fmt::{self, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -577,7 +577,26 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") || text.contains(".SCR.") {
         Some(banks::read(&elf, name)?)
     } else { None };
-    listing::lower(
+    let text_section = section(".text").ok_or("missing .text")?;
+    let mut callees = Vec::new();
+    if text.contains("CALL.REL.NOINC R") {
+        for symbol in elf.symbols() {
+            if symbol.kind() != object::SymbolKind::Text
+                || symbol.section_index() != Some(text_section.index())
+                || symbol.name().ok() == Some(name)
+            {
+                continue;
+            }
+            if let Some(pc) = symbol.address().checked_sub(text_section.address()) {
+                if pc < code.len() as u64 && pc % 16 == 0 {
+                    callees.push(pc as i64);
+                }
+            }
+        }
+    }
+    callees.sort_unstable();
+    callees.dedup();
+    listing::lower_with_callees(
         name,
         text,
         data(".nv.info")?,
@@ -585,6 +604,7 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
         Some(code),
         smem,
         banks.as_ref(),
+        &callees,
     )
 }
 

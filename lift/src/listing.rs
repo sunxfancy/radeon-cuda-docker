@@ -122,6 +122,7 @@ struct Emitter<'a> {
     body: String,
     tmp: usize,
     raw: u32,
+    callees: &'a [i64],
     returns: Vec<i64>,
     frame: i64,
     local: bool,
@@ -555,6 +556,20 @@ impl Emitter<'_> {
                     let val = i32::from_le_bytes(raw.try_into().unwrap());
                     let target = pc + 16 + num(k)? + val as i64;
                     line!("setp.eq.s32 %cond, {}, {val}", reg(a)?);
+                    line!("@%cond bra L{target}");
+                }
+                line!("trap");
+            }
+            "CALL" if s == "CALL.REL.NOINC" && get(0)?.starts_with('R') => {
+                let (base, displacement) =
+                    get(0)?.split_once(' ').ok_or("indirect call operand")?;
+                pass(
+                    num(displacement)? == 0 && !self.callees.is_empty(),
+                    "indirect call targets",
+                )?;
+                self.addr64(base)?;
+                for target in self.callees {
+                    line!("setp.eq.u64 %cond, %wide, {target}");
                     line!("@%cond bra L{target}");
                 }
                 line!("trap");
@@ -1545,6 +1560,37 @@ impl Emitter<'_> {
                     line!("atom{space}.inc.u32 {dst}, [%wide{offset:+}], {}", v!(3));
                 }
             }
+            "ATOMS" if s == "ATOMS.POPC.INC.32" && get(0)? == "RZ" => {
+                let mem = get(1)?
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("shared increment address")?;
+                self.shared = true;
+                let (base, uniform) = mem.split_once('+').ok_or("shared increment address")?;
+                let (uniform, offset) = address(uniform)?;
+                line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                if uniform != "URZ" {
+                    pass(uniform.starts_with("UR"), "shared uniform address")?;
+                    line!("add.u32 %ptr, %ptr, {}", reg(uniform)?);
+                }
+                line!("atom.shared.add.u32 %tmp, [%ptr{offset:+}], 1");
+            }
+            "ATOMS" if s == "ATOMS.CAST.SPIN" => {
+                let mem = get(1)?
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("shared CAS address")?;
+                let (base, off) = address(mem)?;
+                self.shared = true;
+                line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                line!(
+                    "atom.shared.cas.b32 %tmp, [%ptr{off:+}], {}, {}",
+                    r!(2),
+                    r!(3)
+                );
+                line!("setp.eq.u32 %cond, %tmp, {}", r!(2));
+                line!("selp.u32 {}, 1, 0, %cond", r!(0));
+            }
             "ATOMS" if s == "ATOMS.ADD" => {
                 let (base, offset) = address(get(1)?.trim_matches(['[', ']']))?;
                 self.shared = true;
@@ -1685,6 +1731,7 @@ fn inline_leaf_calls(
     result
 }
 
+#[cfg(test)]
 pub fn lower(
     name: &str,
     listing: &str,
@@ -1693,6 +1740,18 @@ pub fn lower(
     code: Option<&[u8]>,
     smem: Option<u64>,
     banks: Option<&super::banks::Banks>,
+) -> Res<String> {
+    lower_with_callees(name, listing, info, bank, code, smem, banks, &[])
+}
+pub fn lower_with_callees(
+    name: &str,
+    listing: &str,
+    info: &[u8],
+    bank: &[u8],
+    code: Option<&[u8]>,
+    smem: Option<u64>,
+    banks: Option<&super::banks::Banks>,
+    callees: &[i64],
 ) -> Res<String> {
     pass(
         name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
@@ -1707,6 +1766,7 @@ pub fn lower(
         body: String::new(),
         tmp: 0,
         raw: 0,
+        callees,
         returns: vec![],
         frame: 0,
         local: false,
@@ -1751,6 +1811,9 @@ pub fn lower(
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
+        if text.contains("CALL.REL.NOINC R") {
+            labels.extend(callees.iter().copied());
+        }
         if text.contains("CALL.REL") {
             e.returns.push(pc + 16);
             labels.insert(pc + 16);
@@ -1758,7 +1821,7 @@ pub fn lower(
         if text.contains("BRA ")
             || text.contains("BRA.CONV ")
             || text.contains("BRA.DIV ")
-            || text.contains("CALL.REL")
+            || (text.contains("CALL.REL") && !text.contains("CALL.REL.NOINC R"))
         {
             labels.insert(num(text.split_whitespace().last().ok_or("target")?)?);
         }
@@ -2046,6 +2109,51 @@ mod tests {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn indirect_call_uses_full_pointer_and_section_targets() {
+        let ops = [
+            "CALL.REL.NOINC R6 0x0",
+            "CALL.REL.NOINC R8 0x0",
+            "EXIT",
+            "RET.REL.NODEC R20 0x0",
+            "RET.REL.NODEC R20 0x0",
+        ];
+        let listing: String = ops
+            .iter()
+            .enumerate()
+            .map(|(i, op)| format!("/*{:04x}*/ {op} ; /* 0x0 */\n/* 0x0 */\n", i * 16))
+            .collect();
+        let ptx =
+            lower_with_callees("probe", &listing, &[], &[], None, None, None, &[48, 64]).unwrap();
+        for pair in ["{%r6, %r7}", "{%r8, %r9}"] {
+            assert!(ptx.contains(&format!("mov.b64 %wide, {pair};")));
+        }
+        for target in [48, 64] {
+            let branch = format!("setp.eq.u64 %cond, %wide, {target};\n@%cond bra L{target};");
+            assert_eq!(ptx.matches(&branch).count(), 2);
+        }
+        assert_eq!(ptx.matches("@%cond bra L64;\ntrap;").count(), 2);
+        for continuation in [16, 32] {
+            assert_eq!(
+                ptx.matches(&format!("setp.eq.u32 %cond, %r20, {continuation};"))
+                    .count(),
+                2
+            );
+        }
+        assert!(lower("probe", &listing, &[], &[], None, None, None).is_err());
+    }
+
+    #[test]
+    fn shared_atomic_spin_returns_success_and_increment_is_per_lane() {
+        for (op,ptx) in [
+            ("ATOMS.POPC.INC.32 RZ, [R9+URZ+0x8]","atom.shared.add.u32 %tmp, [%ptr+8], 1;"),
+            ("ATOMS.CAST.SPIN R5, [RZ], R4, R5","atom.shared.cas.b32 %tmp, [%ptr+0], %r4, %r5;\nsetp.eq.u32 %cond, %tmp, %r4;\nselp.u32 %r5, 1, 0, %cond;"),
+        ] {
+            let listing=format!("/*0000*/ {op} ; /* 0x0 */\n/* 0x0 */\n");
+            assert!(lower("probe",&listing,&[],&[],None,Some(64),None).unwrap().contains(ptx));
+        }
     }
 
     #[test]
