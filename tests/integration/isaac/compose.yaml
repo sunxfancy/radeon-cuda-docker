@@ -1,0 +1,10 @@
+services:
+  smoke:
+    image: nvcr.io/nvidia/isaac-sim:6.0.1
+    platform: linux/amd64
+    runtime: radeon-cuda
+    environment:
+      - ACCEPT_EULA
+    volumes:
+      - ./smoke.py:/tmp/rcd-isaac-smoke.py:ro
+    entrypoint: ["/isaac-sim/python.sh", "/tmp/rcd-isaac-smoke.py"]
