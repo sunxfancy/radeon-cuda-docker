@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MPL-2.0
+.version 7.1
+.target sm_80
+.address_size 64
+.visible .const .align 8 .b8 weights[24];
+.visible .global .align 8 .f64 bias = 0d3ff8000000000000;
+.visible .entry bank_sum(.param .u64 out, .param .u64 index) {
+    .reg .b64 p, i, offset;
+    .reg .f64 a, b, result;
+    ld.param.u64 i, [index];
+    shl.b64 offset, i, 3;
+    mov.u64 p, weights;
+    add.u64 p, p, offset;
+    ld.const.f64 a, [p];
+    ld.global.f64 b, [bias];
+    add.rn.f64 result, a, b;
+    ld.param.u64 p, [out];
+    st.global.f64 [p], result;
+    ret;
+}

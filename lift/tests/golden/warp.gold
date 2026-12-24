@@ -41,14 +41,17 @@ shfl.sync.bfly.b32 %r0|%p1, %r2, %r3, 31, 0xffffffff;
 <<< all format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
 VOTE.ALL P0, P1
 >>>
-vote.sync.all.pred %p0, %p1, 0xffffffff;
+activemask.b32 %tmp;
+vote.sync.all.pred %p0, %p1, %tmp;
 
 <<< any format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
 VOTE.ANY P0, P1
 >>>
-vote.sync.any.pred %p0, %p1, 0xffffffff;
+activemask.b32 %tmp;
+vote.sync.any.pred %p0, %p1, %tmp;
 
 <<< ballot format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
 VOTE.ANY R2, PT, P1
 >>>
-vote.sync.ballot.b32 %r2, %p1, 0xffffffff;
+activemask.b32 %tmp;
+vote.sync.ballot.b32 %r2, %p1, %tmp;

@@ -1,7 +1,7 @@
 <<< warp format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
 WARPSYNC 0xffffffff
 >>>
-bar.warp.sync 0xffffffff;
+bar.warp.sync 4294967295;
 
 <<< block format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
 BAR.SYNC 0x0
@@ -26,3 +26,60 @@ MEMBAR.GPU
 membar.cta;
 bar.sync 0;
 membar.gl;
+
+<<< mask_sync format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+WARPSYNC 0xfffffffe
+>>>
+bar.warp.sync 4294967294;
+
+<<< masked_div format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+BRA.DIV UR4, 0x10
+EXIT
+>>>
+activemask.b32 %tmp;
+and.b32 %tmp, %tmp, %u4;
+setp.ne.u32 %cond, %tmp, %u4;
+@%cond bra L16;
+L16:
+ret;
+
+<<< masked_conv format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+BRA.CONV ~URZ, 0x10
+EXIT
+>>>
+not.b32 %t1, 0;
+activemask.b32 %tmp;
+and.b32 %tmp, %tmp, %t1;
+setp.eq.u32 %cond, %tmp, %t1;
+@%cond bra L16;
+L16:
+ret;
+
+<<< discard_lea format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LEA.HI RZ, P0, R2, R6, RZ, 0x1
+>>>
+mov.b64 %wide, {%r2, 0};
+shr.u64 %wide, %wide, 31;
+cvt.u32.u64 %tmp, %wide;
+add.u32 %carry, %tmp, %r6;
+setp.lt.u32 %p0, %carry, %tmp;
+
+<<< half_to_long format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I.U64.F16.TRUNC R4, R4
+>>>
+mov.b32 {%ha, %hb}, %r4;
+cvt.f32.f16 %tmp, %ha;
+cvt.rzi.u64.f32 %wide, %tmp;
+mov.b64 {%r4, %r5}, %wide;
+
+<<< atomic_increment format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.INC.STRONG.GPU PT, R3, [R2.64], R7
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.inc.u32 %r3, [%wide+0], %r7;
+
+<<< atomic_increment_discard format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.INC.STRONG.GPU PT, RZ, [R2.64+0x4], R7
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.inc.u32 %t1, [%wide+4], %r7;

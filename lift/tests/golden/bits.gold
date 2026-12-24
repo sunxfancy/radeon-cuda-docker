@@ -96,3 +96,179 @@ LOP3.LUT.PAND P0, R1, R1, R2, R3, 0xfc, !P0
 or.b32 %tmp, %r1, %r2;
 setp.ne.and.u32 %p0, %tmp, 0, !%p0;
 mov.b32 %r1, %tmp;
+
+<<< signed_field format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SGXT R2, R3, 0x17
+>>>
+bfe.s32 %r2, %r3, 0, 23;
+
+<<< transfer_guarded format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+@!P0 R2UR UR5, R0
+>>>
+activemask.b32 %carry;
+vote.sync.ballot.b32 %nt, !%p0, %carry;
+brev.b32 %tmp, %nt;
+clz.b32 %tmp, %tmp;
+shfl.sync.idx.b32 %ptr, %r0, %tmp, 31, %carry;
+setp.ne.u32 %cond, %nt, 0;
+@%cond mov.b32 %u5, %ptr;
+
+<<< param_half format=sass arch=sm80 kernel=probe args=4 shared=0 expect=body
+LDC.U16 R0, c[0x0][0x162]
+>>>
+ld.param.u16 %t1, [arg0+2];
+mov.b32 %r0, %t1;
+
+<<< scheduled_frame format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R1, c[0x0][0x28]
+MOV R4, RZ
+IADD3 R1, R1, -0x8, RZ
+STL [R1], R4
+>>>
+mov.u32 %t1, %stacktop;
+mov.b32 %r1, %t1;
+mov.b32 %r4, 0;
+add.u32 %tmp, %r1, 4294967288;
+add.u32 %r1, %tmp, 0;
+add.u32 %ptr, %r1, 0;
+st.local.u32 [%ptr+0], %r4;
+
+<<< mufu_sqrt_log_tanh format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MUFU.SQRT R0, R1
+MUFU.LG2 R1, R2
+MUFU.TANH R2, R3
+>>>
+sqrt.approx.ftz.f32 %r0, %r1;
+lg2.approx.ftz.f32 %r1, %r2;
+tanh.approx.f32 %r2, %r3;
+
+<<< texture_object_channel_mask format=sass arch=sm80 kernel=probe args=8 shared=0 expect=body
+TEX.SCR.LL R6, R4, R4, R6, 0x0, 0x58, 3D, 0xd
+TLD.SCR.LZ RZ, R7, R4, R5, 0x0, 0x58, 2D, 0x2
+>>>
+ld.param.u64 %wide, [arg0+0];
+tex.level.3d.v4.f32.f32 {%t1, %t2, %t3, %t4}, [%wide, {%r4, %r5, %r6, %r6}], %r7;
+mov.b32 %r4, %t1;
+mov.b32 %r5, %t3;
+mov.b32 %r6, %t4;
+ld.param.u64 %wide, [arg0+0];
+tex.2d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4, %r5}];
+mov.b32 %r7, %t2;
+
+<<< scoreboard_between_fetch_and_consumer format=sass arch=sm80 kernel=probe args=8 shared=0 expect=body
+TLD.SCR.LZ RZ, R7, R4, 0x0, 0x58, 1D, 0x1
+DEPBAR.LE SB5, 0x1
+IADD3 R6, R7, 0x1, RZ
+>>>
+ld.param.u64 %wide, [arg0+0];
+tex.1d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4}];
+mov.b32 %r7, %t1;
+add.u32 %tmp, %r7, 1;
+add.u32 %r6, %tmp, 0;
+
+<<< packed_halfwords format=sass arch=sm80 kernel=probe args=2,2 shared=32 expect=body
+ULDC UR8, c[0x0][0x160]
+LDS.U8 R0, [R3+UR8+0x2]
+>>>
+ld.param.u16 %t1, [arg0];
+ld.param.u16 %t2, [arg1];
+shl.b32 %t2, %t2, 16;
+or.b32 %t1, %t1, %t2;
+mov.b32 %u8, %t1;
+mad.lo.u32 %ptr, %r3, 1, %smem;
+add.u32 %ptr, %ptr, %u8;
+ld.shared.u8 %r0, [%ptr+2];
+
+<<< predicate_mask_conversion format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+R2P PR, R6, 0x5
+UP2UR UR19, UPR, URZ, 0x3
+>>>
+and.b32 %tmp, %r6, 1;
+setp.ne.u32 %p0, %tmp, 0;
+and.b32 %tmp, %r6, 4;
+setp.ne.u32 %p2, %tmp, 0;
+mov.u32 %u19, 0;
+@%q0 or.b32 %u19, %u19, 1;
+@%q1 or.b32 %u19, %u19, 2;
+
+<<< float_round_and_compare format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.D2 R4, R0, R4
+FRND.TRUNC R1, R2
+FRND.F64 R4, R6
+DSETP.GTU.AND P0, PT, R2, R4, PT
+I2F.U8 R3, R2.B3
+I2F.U8 R5, R2
+I2F.F64 R4, R1
+I2F.U16 R1, R0.H1
+>>>
+cvt.f64.f32 %wide, %r0;
+cvt.f64.f32 %prod, %r4;
+mul.rn.f64 %wide, %wide, %prod;
+mul.rn.f64 %wide, %wide, 0d3fe0000000000000;
+cvt.rn.f32.f64 %r4, %wide;
+cvt.rzi.f32.f32 %r1, %r2;
+mov.b64 %wide, {%r6, %r7};
+cvt.rni.f64.f64 %wide, %wide;
+mov.b64 {%r4, %r5}, %wide;
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.pred %negp, %yes;
+setp.gtu.f64 %cond, %prod, %wide;
+and.pred %p0, %cond, %negp;
+bfe.u32 %tmp, %r2, 24, 8;
+cvt.rn.f32.u32 %r3, %tmp;
+and.b32 %tmp, %r2, 255;
+cvt.rn.f32.u32 %r5, %tmp;
+cvt.rn.f64.s32 %wide, %r1;
+mov.b64 {%r4, %r5}, %wide;
+bfe.u32 %tmp, %r0, 16, 16;
+cvt.rn.f32.u32 %r1, %tmp;
+
+<<< double_predicate_selection format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+DSETP.MAX.AND P0, P1, R2, R4, PT
+DSETP.MIN.AND P3, P4, R6, R8, PT
+DSETP.GE.OR P0, PT, R2, R4, P0
+>>>
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.pred %negp, %yes;
+mov.b64 %double_b, %wide;
+max.f64 %wide, %prod, %double_b;
+setp.eq.u64 %cond, %wide, %prod;
+setp.nan.f64 %tmp_p, %prod, %prod;
+setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p;
+@%tmp_p setp.ne.u32 %cond, 0, 0;
+and.pred %p0, %cond, %negp;
+and.pred %p1, %tmp_p, %negp;
+mov.b64 %wide, {%r6, %r7};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r8, %r9};
+mov.pred %negp, %yes;
+mov.b64 %double_b, %wide;
+min.f64 %wide, %prod, %double_b;
+setp.eq.u64 %cond, %wide, %prod;
+setp.nan.f64 %tmp_p, %prod, %prod;
+setp.nan.and.f64 %tmp_p, %double_b, %double_b, %tmp_p;
+@%tmp_p setp.ne.u32 %cond, 0, 0;
+and.pred %p3, %cond, %negp;
+and.pred %p4, %tmp_p, %negp;
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.pred %negp, %p0;
+setp.ge.f64 %cond, %prod, %wide;
+or.pred %p0, %cond, %negp;
+
+<<< address_windows format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ULDC.64 UR4, c[0x0][0x18]
+MOV R7, c[0x0][0x24]
+>>>
+mov.u64 %wide, 0;
+cvta.shared.u64 %wide, %wide;
+mov.b64 {%u4, %u5}, %wide;
+mov.u64 %wide, 0;
+cvta.local.u64 %wide, %wide;
+mov.b64 {%nt, %t1}, %wide;
+mov.b32 %r7, %t1;

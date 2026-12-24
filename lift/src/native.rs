@@ -7,7 +7,7 @@ mod alu;
 mod tensor;
 #[path = "vector.rs"]
 mod vector;
-use object::{Object, ObjectSection};
+use object::{Object, ObjectSection, ObjectSymbol};
 use std::fmt::{self, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -548,6 +548,8 @@ fn selected(bytes: &[u8], ptx: bool, kernel: Option<&str>) -> Result<String, Str
     Ok(out)
 }
 
+#[path = "banks.rs"]
+mod banks;
 #[path = "listing.rs"]
 mod listing;
 fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, String> {
@@ -571,51 +573,38 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
         return Err(format!("cuobjdump {}: {}", dump.status, String::from_utf8_lossy(&dump.stderr).chars().take(320).collect::<String>()));
     }
     let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
-    let smem = section(".nv.shared").map_or(0, |s| s.size());
-    let mut table = None;
-    if text.contains("LDG.E.CONSTANT") {
-        use object::ObjectSymbol;
-        let records = elf
-            .section_by_name(".rel.nv.constant4")
-            .ok_or("missing constant relocations")?
-            .data()
-            .map_err(|e| e.to_string())?;
-        for rel in records.chunks_exact(16) {
-            let off = u64::from_le_bytes(rel[..8].try_into().unwrap());
-            let ty = u32::from_le_bytes(rel[8..12].try_into().unwrap());
-            if ty != 2 {
+    let smem = section(".nv.shared").map(|s| s.size());
+    let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") || text.contains(".SCR.") {
+        Some(banks::read(&elf, name)?)
+    } else { None };
+    let text_section = section(".text").ok_or("missing .text")?;
+    let mut callees = Vec::new();
+    if text.contains("CALL.REL.NOINC R") {
+        for symbol in elf.symbols() {
+            if symbol.kind() != object::SymbolKind::Text
+                || symbol.section_index() != Some(text_section.index())
+                || symbol.name().ok() == Some(name)
+            {
                 continue;
             }
-            let id = u32::from_le_bytes(rel[12..].try_into().unwrap()) as usize;
-            let sym = elf
-                .symbol_by_index(object::SymbolIndex(id))
-                .map_err(|e| e.to_string())?;
-            if sym.name().ok() != Some("__cudart_i2opi_f") || sym.size() != 24 {
-                continue;
+            if let Some(pc) = symbol.address().checked_sub(text_section.address()) {
+                if pc < code.len() as u64 && pc % 16 == 0 {
+                    callees.push(pc as i64);
+                }
             }
-            let storage = elf
-                .section_by_index(sym.section_index().ok_or("table section")?)
-                .map_err(|e| e.to_string())?;
-            let begin = sym
-                .address()
-                .checked_sub(storage.address())
-                .ok_or("table address")? as usize;
-            let payload = storage
-                .data()
-                .map_err(|e| e.to_string())?
-                .get(begin..)
-                .and_then(|s| s.get(..24));
-            table = payload.map(|bytes| (off, bytes));
         }
     }
-    listing::lower(
+    callees.sort_unstable();
+    callees.dedup();
+    listing::lower_with_callees(
         name,
         text,
         data(".nv.info")?,
         data(".nv.constant2").unwrap_or_default(),
         Some(code),
         smem,
-        table,
+        banks.as_ref(),
+        &callees,
     )
 }
 
