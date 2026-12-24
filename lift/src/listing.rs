@@ -1092,6 +1092,10 @@ impl Emitter<'_> {
                 line!("bfe.u32 %tmp, {}, {}, {width}", reg(src)?, width * lane);
                 line!("cvt.rn.f32.u32 {}, %tmp", r!(0));
             }
+            "I2F" if s == "I2F.U8" => {
+                line!("and.b32 %tmp, {}, 255", v!(1));
+                line!("cvt.rn.f32.u32 {}, %tmp", r!(0));
+            }
             "I2F" => {
                 let ty = if s.contains(".U32") {
                     "u32"

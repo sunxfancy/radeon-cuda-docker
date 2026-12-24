@@ -196,6 +196,7 @@ FRND.TRUNC R1, R2
 FRND.F64 R4, R6
 DSETP.GTU.AND P0, PT, R2, R4, PT
 I2F.U8 R3, R2.B3
+I2F.U8 R5, R2
 I2F.U16 R1, R0.H1
 >>>
 cvt.rzi.f32.f32 %r1, %r2;
@@ -208,5 +209,7 @@ mov.b64 %wide, {%r4, %r5};
 setp.gtu.f64 %p0, %prod, %wide;
 bfe.u32 %tmp, %r2, 24, 8;
 cvt.rn.f32.u32 %r3, %tmp;
+and.b32 %tmp, %r2, 255;
+cvt.rn.f32.u32 %r5, %tmp;
 bfe.u32 %tmp, %r0, 16, 16;
 cvt.rn.f32.u32 %r1, %tmp;
