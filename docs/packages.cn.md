@@ -1,0 +1,115 @@
+# 构建与安装 Docker Runtime
+
+[架构与运行流程](architecture.cn.md) · [English](packages.md)
+
+按 Docker 所在平台和 Linux CPU 架构选包。Linux 执行 `uname -m`，Windows 在 PowerShell 执行 `wsl -d docker-desktop -e uname -m`。Windows 包中的程序运行在 WSL2 的 Linux 环境内。
+
+| 文件名后缀 | 目标平台 | 验证范围 |
+| --- | --- | --- |
+| `linux-x86_64-online.tar.gz` | 原生 Linux | 通过包检查，未做原生 GPU 实测 |
+| `wsl2-x86_64-online.zip` | Windows + WSL2 | 已在 R9700 上通过安装前检查 |
+| `linux-arm64-external.tar.gz` | 原生 ARM64 Linux | 交叉编译通过，需自备依赖 |
+| `wsl2-arm64-external.zip` | Windows ARM64 + WSL2 | 交叉编译通过，需自备依赖 |
+
+## 从 GitHub Release 安装（x86-64）
+
+下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。首次安装需要联网下载依赖。ARM64 请使用外部依赖包。
+
+**Windows / Docker Desktop (PowerShell 7)**
+
+```powershell
+Invoke-WebRequest https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.ps1 -OutFile ./install-radeon-cuda.ps1
+./install-radeon-cuda.ps1 -Check
+./install-radeon-cuda.ps1
+```
+
+**Linux (systemd)**
+
+```bash
+curl -fL https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.sh -o install-radeon-cuda.sh
+bash install-radeon-cuda.sh --check
+sudo bash install-radeon-cuda.sh
+```
+
+## 安装已有的压缩包
+
+解压前先用可信的 SHA256SUMS 校验。Linux 在下载目录执行 `sha256sum -c SHA256SUMS --ignore-missing`，Windows 用 `Get-FileHash -Algorithm SHA256 <压缩包路径>` 比对。确认所选文件通过后再解压，进入包含 `package.json` 的目录。在源码仓库执行同名脚本会进入开发环境安装流程。
+
+x86-64 建议使用 Ubuntu 24.04（原生或 WSL2），准备 Python 3.12+、dpkg、curl、libdrm-amdgpu1、libelf1t64、libnuma1 和 libzstd1。请为下载和临时解包预留数 GB 空间。在线包在正式安装时下载并校验锁定的依赖，预检阶段不会下载。包中不含可选的旧版 torch-router。
+
+### Windows 与 Docker Desktop
+
+请解压到 Windows 本地磁盘，使用 PowerShell 7。需要名为 `Ubuntu` 的 WSL2 发行版、可用的 `/dev/dxg`、Linux 容器模式以及本机 `desktop-linux` 上下文。请勿设置 `DOCKER_HOST`。安装器会更新运行中的引擎配置和用户的 Docker 守护进程配置。
+
+```powershell
+./installer/install-radeon-cuda.ps1 -Check
+./installer/install-radeon-cuda.ps1
+```
+
+### 原生 Linux
+
+需要本机由 systemd 管理的 rootful Docker Engine、jq、/usr/bin/runc、/dev/kfd 和 AMD 渲染节点。安装器会修改 /etc/docker/daemon.json 并重新加载 Docker。请只运行可信工作负载。
+
+```bash
+bash installer/install-radeon-cuda.sh --check
+sudo bash installer/install-radeon-cuda.sh
+```
+
+## 验证与注销
+
+先确认输出中包含 `radeon-cuda`。再将 IMAGE 替换成本地可信、CPU 架构匹配且带 CUDA 的 PyTorch 镜像标签。张量求和结果应为 6。
+
+```sh
+docker info --format '{{json .Runtimes}}'
+docker run --rm --runtime=radeon-cuda IMAGE python -c "import torch; print(torch.arange(4, device='cuda').sum().item())"
+```
+
+注销 Runtime 时，Windows 执行 `./installer/install-radeon-cuda.ps1 -Unregister` ，Linux 执行 `sudo bash installer/install-radeon-cuda.sh --uninstall`。已部署的文件和缓存可能仍会保留。
+
+## 从源码仓库构建
+
+在 Ubuntu 24.04 x86-64 上通过 rustup 安装稳定版 Rust。在实际运行 Cargo 的系统上安装两个目标。WSL 中找不到 Linux Cargo 时，脚本会尝试使用 cargo.exe。
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential cmake clang python3 curl dpkg g++-aarch64-linux-gnu
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+bash tools/build.sh --arch all --package --test
+python3 tools/verify_packages.py
+```
+
+完成工具链配置后，也可在 PowerShell 7 中启动构建
+
+```powershell
+./tools/build.ps1 -Arch all -Package -Test
+```
+
+安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本要求同时存在四个标准包。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
+
+| Bash 参数 | PowerShell 参数 | 用途 |
+| --- | --- | --- |
+| `--arch arm64` | `-Arch arm64` | 为单一 CPU 架构构建 Linux 和 WSL2 两个包，也可指定 x86_64。 |
+| `--offline` | `-Offline` | 构建时使用已准备好的 Cargo 和 build/pack-cache 缓存。安装时仍可能联网。 |
+| `--bundle-deps --arch x86_64` | `-BundleDeps -Arch x86_64` | 将锁定的第三方归档打进私用离线包。目标机仍需具备系统依赖。 |
+| `--clean` | `-Clean` | 删除 build/rcd，保留下载缓存。 |
+
+完整离线安装尚未验证。重新分发第三方依赖前，请查阅相应许可条款。
+
+## 实验性 ARM64 包
+
+两个 ARM64 包都需要在 `package.json` 旁准备可信的 ARM64 `deps/` 目录，保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
+
+```text
+deps/
+├── rcd/
+│   ├── zluda/
+│   ├── opt/rocm-7.2.1/
+│   ├── deps/
+│   └── noble/                 # ld-linux-aarch64.so.1 + glibc
+├── blas/opt/rocm-7.2.1/
+├── dnn/opt/rocm-7.2.1/
+├── aot/lib/                   # AOTriton 0.15 + GPU images
+└── hook/bin/                  # ptxas, nvdisasm, cuobjdump
+```
+
+两个平台均未完成 ARM64 GPU 实测，WSL2 还需要 ARM64 DXG 支持。如果预检提示架构不匹配，请先核对 Docker 引擎的 CPU 架构与包名。

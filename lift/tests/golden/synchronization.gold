@@ -1,0 +1,28 @@
+<<< warp format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+WARPSYNC 0xffffffff
+>>>
+bar.warp.sync 0xffffffff;
+
+<<< block format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+BAR.SYNC 0x0
+>>>
+bar.sync 0;
+
+<<< local_fence format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MEMBAR.CTA
+>>>
+membar.cta;
+
+<<< global_fence format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MEMBAR.GPU
+>>>
+membar.gl;
+
+<<< ordering format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MEMBAR.CTA
+BAR.SYNC 0x0
+MEMBAR.GPU
+>>>
+membar.cta;
+bar.sync 0;
+membar.gl;

@@ -1,0 +1,89 @@
+<<< zero format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, RZ
+>>>
+mov.b32 %r0, 0;
+
+<<< last format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, R254
+>>>
+mov.b32 %r0, %r254;
+
+<<< immediate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, 0xffffffff
+>>>
+mov.b32 %r0, 4294967295;
+
+<<< negative format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, -0x1
+>>>
+mov.b32 %r0, 4294967295;
+
+<<< sign_bit format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, 0x80000000
+>>>
+mov.b32 %r0, 2147483648;
+
+<<< reuse format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, R5.reuse
+>>>
+mov.b32 %r0, %r5;
+
+<<< uniform format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R0, UR4
+>>>
+mov.b32 %r0, %u4;
+
+<<< tid_x format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_TID.X
+>>>
+mov.u32 %r2, %tid.x;
+
+<<< tid_y format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_TID.Y
+>>>
+mov.u32 %r2, %tid.y;
+
+<<< tid_z format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_TID.Z
+>>>
+mov.u32 %r2, %tid.z;
+
+<<< ctaid_x format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_CTAID.X
+>>>
+mov.u32 %r2, %ctaid.x;
+
+<<< ctaid_y format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_CTAID.Y
+>>>
+mov.u32 %r2, %ctaid.y;
+
+<<< ctaid_z format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_CTAID.Z
+>>>
+mov.u32 %r2, %ctaid.z;
+
+<<< laneid format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_LANEID
+>>>
+mov.u32 %r2, %laneid;
+
+<<< gemask format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_GEMASK
+>>>
+mov.u32 %r2, %lanemask_ge;
+
+<<< ltmask format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_LTMASK
+>>>
+mov.u32 %r2, %lanemask_lt;
+
+<<< uniform_ctaid format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2UR UR4, SR_CTAID.X
+>>>
+mov.u32 %u4, %ctaid.x;
+
+<<< clear_pair format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+CS2R R4, SRZ
+>>>
+mov.b64 {%r4, %r5}, 0;

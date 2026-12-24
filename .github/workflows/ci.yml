@@ -1,0 +1,57 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ['3.11', '3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -v
+      - run: python lift/tools/rcd.py --help
+      - run: python tools/check_repo.py
+      - name: Parse PowerShell entry points
+        shell: pwsh
+        run: |
+          ./tests/integration/test.ps1 -List
+          Get-ChildItem tests/integration -Recurse -Filter *.ps1 | ForEach-Object {
+            [void][scriptblock]::Create((Get-Content -Raw $_.FullName))
+          }
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - run: cargo test --locked --manifest-path lift/Cargo.toml
+      - run: cargo test --locked --manifest-path runtime/Cargo.toml
+      - run: python installer/test-native.py
+      - run: bash -n installer/install-radeon-cuda.sh && bash -n installer/native-linux.sh && bash -n tests/integration/pytorch/test-qwen-runtime.sh && sh -n installer/deploy-runtime.sh && sh -n installer/reload-docker.sh
+      - run: >-
+          python -m pip install --target .local/headers --only-binary=:all: --no-deps nvidia-cuda-runtime-cu12==12.8.90
+      - run: bash tools/check-linux.sh

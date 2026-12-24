@@ -1,0 +1,122 @@
+<<< signed_lt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.LT.AND P0, PT, R1, R2, PT
+>>>
+setp.lt.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_lt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.LT.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.lt.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< signed_le format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.LE.AND P0, PT, R1, R2, PT
+>>>
+setp.le.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_le format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.LE.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.le.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< signed_eq format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.EQ.AND P0, PT, R1, R2, PT
+>>>
+setp.eq.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_eq format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.EQ.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.eq.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< signed_ne format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.NE.AND P0, PT, R1, R2, PT
+>>>
+setp.ne.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_ne format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.NE.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.ne.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< signed_ge format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GE.AND P0, PT, R1, R2, PT
+>>>
+setp.ge.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_ge format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GE.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.ge.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< signed_gt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GT.AND P0, PT, R1, R2, PT
+>>>
+setp.gt.s32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< unsigned_gt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GT.U32.AND P0, PT, R1, R2, PT
+>>>
+setp.gt.u32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< or_not format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.EQ.OR P1, PT, R2, RZ, !P0
+>>>
+setp.eq.s32 %cond, %r2, 0;
+not.pred %negp, %p0;
+or.pred %p1, %cond, %negp;
+
+<<< unsigned_limit format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GE.U32.AND P0, PT, R3, 0x80000000, PT
+>>>
+setp.ge.u32 %cond, %r3, 2147483648;
+and.pred %p0, %cond, %yes;
+
+<<< extended format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ISETP.GE.U32.AND P0, PT, R2, R4, PT
+ISETP.GE.AND.EX P1, PT, R3, R5, PT, P0
+>>>
+setp.ge.u32 %cond, %r2, %r4;
+and.pred %p0, %cond, %yes;
+setp.eq.and.s32 %cond, %r3, %r5, %p0;
+setp.gt.or.s32 %cond, %r3, %r5, %cond;
+and.pred %p1, %cond, %yes;
+
+<<< float_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FSETP.GT.FTZ.AND P0, PT, R1, R2, PT
+>>>
+setp.gt.ftz.f32 %cond, %r1, %r2;
+and.pred %p0, %cond, %yes;
+
+<<< float_unordered format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FSETP.NEU.AND P1, PT, R1, R2, PT
+>>>
+setp.neu.f32 %cond, %r1, %r2;
+and.pred %p1, %cond, %yes;
+
+<<< float_ordered format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FSETP.EQ.OR P0, PT, R1, R2, P2
+>>>
+setp.eq.f32 %cond, %r1, %r2;
+or.pred %p0, %cond, %p2;
+
+<<< inverse_select format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SEL R0, R1, R2, !P0
+>>>
+selp.b32 %r0, %r2, %r1, %p0;
+
+<<< float_select format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FSEL R0, R1, R2, P0
+>>>
+selp.b32 %r0, %r1, %r2, %p0;

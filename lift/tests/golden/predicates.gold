@@ -1,0 +1,26 @@
+<<< guarded_return format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+@P0 EXIT P1
+>>>
+@!%p0 bra skip0;
+@%p1 ret;
+skip0:
+
+<<< negated_return format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+@!P0 EXIT
+>>>
+@%p0 bra skip0;
+ret;
+skip0:
+
+<<< select_register format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SEL R0, R1, R2, P0
+>>>
+selp.b32 %r0, %r1, %r2, %p0;
+
+<<< predicated_add format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+@P1 IADD3 R0, R1, R2, RZ
+>>>
+@!%p1 bra skip0;
+add.u32 %tmp, %r1, %r2;
+add.u32 %r0, %tmp, 0;
+skip0:

@@ -1,0 +1,52 @@
+<<< load format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+LDS R0, [R2]
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+ld.shared.u32 %r0, [%ptr+0];
+
+<<< scale format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+LDS R0, [R2.X4+0x8]
+>>>
+mad.lo.u32 %ptr, %r2, 4, %smem;
+ld.shared.u32 %r0, [%ptr+8];
+
+<<< store format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+STS [R2+0x4], R4
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+st.shared.u32 [%ptr+4], %r4;
+
+<<< pair format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+LDS.64 R0, [R2]
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+ld.shared.v2.u32 {%r0, %r1}, [%ptr+0];
+
+<<< quad format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+STS.128 [R2], R4
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+st.shared.v4.u32 [%ptr+0], {%r4, %r5, %r6, %r7};
+
+<<< sequence format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+STS [R2], R4
+BAR.SYNC 0x0
+LDS R0, [R2]
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+st.shared.u32 [%ptr+0], %r4;
+bar.sync 0;
+mad.lo.u32 %ptr, %r2, 1, %smem;
+ld.shared.u32 %r0, [%ptr+0];
+
+<<< negative_load format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+LDS R0, [R2-0x4]
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+ld.shared.u32 %r0, [%ptr+-4];
+
+<<< negative_store format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+STS [R2-0x4], R4
+>>>
+mad.lo.u32 %ptr, %r2, 1, %smem;
+st.shared.u32 [%ptr+-4], %r4;

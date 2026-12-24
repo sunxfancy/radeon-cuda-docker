@@ -1,0 +1,251 @@
+<<< fadd_rn format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD R0, R1, R2
+>>>
+add.rn.f32 %r0, %r1, %r2;
+
+<<< fadd_rm format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RM R0, R1, R2
+>>>
+add.rm.f32 %r0, %r1, %r2;
+
+<<< fadd_rp format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RP R0, R1, R2
+>>>
+add.rp.f32 %r0, %r1, %r2;
+
+<<< fadd_rz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RZ R0, R1, R2
+>>>
+add.rz.f32 %r0, %r1, %r2;
+
+<<< fadd_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.FTZ R0, R1, R2
+>>>
+add.rn.ftz.f32 %r0, %r1, %r2;
+
+<<< fadd_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.SAT R0, R1, R2
+>>>
+add.rn.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rn format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL R0, R1, R2
+>>>
+mul.rn.f32 %r0, %r1, %r2;
+
+<<< fmul_rm format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RM R0, R1, R2
+>>>
+mul.rm.f32 %r0, %r1, %r2;
+
+<<< fmul_rp format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RP R0, R1, R2
+>>>
+mul.rp.f32 %r0, %r1, %r2;
+
+<<< fmul_rz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RZ R0, R1, R2
+>>>
+mul.rz.f32 %r0, %r1, %r2;
+
+<<< fmul_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.FTZ R0, R1, R2
+>>>
+mul.rn.ftz.f32 %r0, %r1, %r2;
+
+<<< fmul_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.SAT R0, R1, R2
+>>>
+mul.rn.sat.f32 %r0, %r1, %r2;
+
+<<< ffma_rn format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA R0, R1, R2, R3
+>>>
+fma.rn.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rm format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RM R0, R1, R2, R3
+>>>
+fma.rm.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rp format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RP R0, R1, R2, R3
+>>>
+fma.rp.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RZ R0, R1, R2, R3
+>>>
+fma.rz.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.FTZ R0, R1, R2, R3
+>>>
+fma.rn.ftz.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.SAT R0, R1, R2, R3
+>>>
+fma.rn.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< absolute_negate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD R0, -|R1|, R2
+>>>
+abs.f32 %t1, %r1;
+neg.f32 %t2, %t1;
+add.rn.f32 %r0, %t2, %r2;
+
+<<< zero format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL R0, R1, RZ
+>>>
+mul.rn.f32 %r0, %r1, 0f00000000;
+
+<<< fadd_rn_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.FTZ.SAT R0, R1, R2
+>>>
+add.rn.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rm_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RM.FTZ R0, R1, R2
+>>>
+add.rm.ftz.f32 %r0, %r1, %r2;
+
+<<< fadd_rm_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RM.SAT R0, R1, R2
+>>>
+add.rm.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rm_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RM.FTZ.SAT R0, R1, R2
+>>>
+add.rm.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rp_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RP.FTZ R0, R1, R2
+>>>
+add.rp.ftz.f32 %r0, %r1, %r2;
+
+<<< fadd_rp_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RP.SAT R0, R1, R2
+>>>
+add.rp.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rp_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RP.FTZ.SAT R0, R1, R2
+>>>
+add.rp.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rz_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RZ.FTZ R0, R1, R2
+>>>
+add.rz.ftz.f32 %r0, %r1, %r2;
+
+<<< fadd_rz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RZ.SAT R0, R1, R2
+>>>
+add.rz.sat.f32 %r0, %r1, %r2;
+
+<<< fadd_rz_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD.RZ.FTZ.SAT R0, R1, R2
+>>>
+add.rz.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rn_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.FTZ.SAT R0, R1, R2
+>>>
+mul.rn.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rm_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RM.FTZ R0, R1, R2
+>>>
+mul.rm.ftz.f32 %r0, %r1, %r2;
+
+<<< fmul_rm_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RM.SAT R0, R1, R2
+>>>
+mul.rm.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rm_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RM.FTZ.SAT R0, R1, R2
+>>>
+mul.rm.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rp_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RP.FTZ R0, R1, R2
+>>>
+mul.rp.ftz.f32 %r0, %r1, %r2;
+
+<<< fmul_rp_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RP.SAT R0, R1, R2
+>>>
+mul.rp.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rp_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RP.FTZ.SAT R0, R1, R2
+>>>
+mul.rp.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rz_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RZ.FTZ R0, R1, R2
+>>>
+mul.rz.ftz.f32 %r0, %r1, %r2;
+
+<<< fmul_rz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RZ.SAT R0, R1, R2
+>>>
+mul.rz.sat.f32 %r0, %r1, %r2;
+
+<<< fmul_rz_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FMUL.RZ.FTZ.SAT R0, R1, R2
+>>>
+mul.rz.ftz.sat.f32 %r0, %r1, %r2;
+
+<<< ffma_rn_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.FTZ.SAT R0, R1, R2, R3
+>>>
+fma.rn.ftz.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rm_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RM.FTZ R0, R1, R2, R3
+>>>
+fma.rm.ftz.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rm_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RM.SAT R0, R1, R2, R3
+>>>
+fma.rm.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rm_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RM.FTZ.SAT R0, R1, R2, R3
+>>>
+fma.rm.ftz.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rp_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RP.FTZ R0, R1, R2, R3
+>>>
+fma.rp.ftz.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rp_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RP.SAT R0, R1, R2, R3
+>>>
+fma.rp.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rp_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RP.FTZ.SAT R0, R1, R2, R3
+>>>
+fma.rp.ftz.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rz_ftz format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RZ.FTZ R0, R1, R2, R3
+>>>
+fma.rz.ftz.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RZ.SAT R0, R1, R2, R3
+>>>
+fma.rz.sat.f32 %r0, %r1, %r2, %r3;
+
+<<< ffma_rz_ftz_sat format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA.RZ.FTZ.SAT R0, R1, R2, R3
+>>>
+fma.rz.ftz.sat.f32 %r0, %r1, %r2, %r3;

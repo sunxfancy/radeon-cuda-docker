@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.cubin binary
+*.so binary
+*.png binary

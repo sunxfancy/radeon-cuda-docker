@@ -1,0 +1,89 @@
+<<< load_byte format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.U8 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.u8 %r4, [%wide+16];
+
+<<< store_byte format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E.U8 [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.u8 [%wide+0], %r4;
+
+<<< load_signed_byte format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.S8 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.s8 %r4, [%wide+16];
+
+<<< load_half format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.U16 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.u16 %r4, [%wide+16];
+
+<<< store_half format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E.U16 [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.u16 [%wide+0], %r4;
+
+<<< load_signed_half format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.S16 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.s16 %r4, [%wide+16];
+
+<<< load_word format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.u32 %r4, [%wide+16];
+
+<<< store_word format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.u32 [%wide+0], %r4;
+
+<<< load_pair format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.64 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.v2.u32 {%r4, %r5}, [%wide+16];
+
+<<< store_pair format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E.64 [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.v2.u32 [%wide+0], {%r4, %r5};
+
+<<< load_quad format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E.128 R4, [R2.64+0x10]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.v4.u32 {%r4, %r5, %r6, %r7}, [%wide+16];
+
+<<< store_quad format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E.128 [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.v4.u32 [%wide+0], {%r4, %r5, %r6, %r7};
+
+<<< negative_offset format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDG.E R0, [R2.64-0x4]
+>>>
+mov.b64 %wide, {%r2, %r3};
+ld.global.u32 %r0, [%wide+-4];
+
+<<< atomic_add format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.ADD.STRONG.GPU PT, R0, [R2.64], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.add.u32 %r0, [%wide], %r4;
+
+<<< negative_store format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+STG.E [R2.64-0x4], R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+st.global.u32 [%wide+-4], %r4;

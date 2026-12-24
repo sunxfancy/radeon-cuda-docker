@@ -1,0 +1,1154 @@
+// SPDX-License-Identifier: MPL-2.0
+//! SM80 text frontend for the extended operand forms emitted by ptxas.
+//! cuobjdump only disassembles. Verify the entire listing against the ELF section.
+use std::fmt::Write;
+type Res<T> = Result<T, String>;
+fn num(s: &str) -> Res<i64> {
+    let s = s.trim();
+    if let Some(x) = s.strip_prefix('-') {
+        return Ok(-num(x)?);
+    }
+    if let Some(x) = s.strip_prefix("0x") {
+        i64::from_str_radix(x, 16)
+    } else {
+        s.parse()
+    }
+    .map_err(|_| format!("bad integer {s}"))
+}
+fn pass(v: bool, msg: &str) -> Res<()> {
+    if v {
+        Ok(())
+    } else {
+        Err(msg.to_owned())
+    }
+}
+fn reg(s: &str) -> Res<String> {
+    if matches!(s, "RZ" | "URZ") {
+        return Ok("0".into());
+    }
+    for (prefix, stem, n) in [
+        ("UR", "u", 64),
+        ("R", "r", 255),
+        ("UP", "q", 7),
+        ("P", "p", 7),
+    ] {
+        if let Some(x) = s.strip_prefix(prefix) {
+            if x == "T" && n == 7 {
+                return Ok("%yes".into());
+            }
+            let k = num(x)?;
+            pass((0..n).contains(&k), "register range")?;
+            return Ok(format!("%{stem}{k}"));
+        }
+    }
+    Err(format!("not a register {s}"))
+}
+fn next(s: &str, delta: i64) -> Res<String> {
+    if s.ends_with('Z') {
+        return Ok("0".into());
+    }
+    let n = s
+        .find(|c: char| c.is_ascii_digit())
+        .ok_or("expected register")?;
+    reg(&format!("{}{}", &s[..n], num(&s[n..])? + delta))
+}
+fn pred(s: &str) -> Res<String> {
+    let v = reg(s.trim_start_matches('!'))?;
+    Ok(if s.starts_with('!') {
+        format!("!{v}")
+    } else {
+        v
+    })
+}
+fn pair(s: &str) -> Res<String> {
+    Ok(format!("{{{}, {}}}", reg(s)?, next(s, 1)?))
+}
+#[derive(Debug)]
+struct Arg {
+    start: i64,
+    size: i64,
+    align: i64,
+}
+fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
+    let mut args = Vec::new();
+    while !data.is_empty() {
+        let h = data.get(..4).ok_or("metadata")?;
+        let n = match h[0] {
+            1..=3 => 0,
+            4 => u16::from_le_bytes([h[2], h[3]]) as usize,
+            _ => return Err("metadata type".into()),
+        };
+        let body = data.get(4..4 + n).ok_or("metadata bounds")?;
+        if h[1] == 23 {
+            pass(n == 12, "kparam length")?;
+            let offset = u16::from_le_bytes([body[6], body[7]]) as i64;
+            let size = (u32::from_le_bytes(body[8..].try_into().unwrap()) >> 18) as i64;
+            args.push((u16::from_le_bytes([body[4], body[5]]), offset, size))
+        }
+        data = &data[4 + n..];
+    }
+    args.sort_unstable();
+    let mut pos = 0;
+    let mut result = Vec::new();
+    for (i, (ord, start, size)) in args.into_iter().enumerate() {
+        pass(
+            ord as usize == i && size > 0 && start + size <= 4096,
+            "unsupported argument",
+        )?;
+        let align = [8, 4, 2, 1]
+            .into_iter()
+            .find(|a| size % a == 0 && (pos + a - 1) & !(a - 1) == start)
+            .ok_or("argument gap")?;
+        result.push(Arg { start, size, align });
+        pos = start + size;
+    }
+    Ok(result)
+}
+struct Emitter<'a> {
+    table: Option<(u64, &'a [u8])>,
+    args: Vec<Arg>,
+    bank: &'a [u8],
+    body: String,
+    tmp: usize,
+    raw: u32,
+    returns: Vec<i64>,
+    local: bool,
+    shared: bool,
+}
+impl Emitter<'_> {
+    fn line(&mut self, s: String) {
+        writeln!(self.body, "{s};").unwrap()
+    }
+    fn temp(&mut self) -> String {
+        self.tmp += 1;
+        format!("%t{}", self.tmp)
+    }
+    fn constant(&mut self, s: &str, kind: &str) -> Res<String> {
+        let (bank, v) = s
+            .strip_prefix("c[")
+            .and_then(|x| x.strip_suffix(']'))
+            .and_then(|x| x.split_once("]["))
+            .ok_or("constant operand")?;
+        let bank = num(bank)?;
+        let (base, off) = address(v)?;
+        let bytes = match kind {
+            "u8" | "s8" => 1,
+            "u64" => 8,
+            _ => 4,
+        };
+        let dest = if bytes == 8 {
+            "%wide".into()
+        } else {
+            self.temp()
+        };
+        if bank == 0 && base.is_empty() && off < 352 {
+            let sys = match off {
+                0 => "%ntid.x",
+                4 => "%ntid.y",
+                8 => "%ntid.z",
+                12 => "%nctaid.x",
+                16 => "%nctaid.y",
+                20 => "%nctaid.z",
+                40 | 280 => "0",
+                _ => return Err(format!("system constant {off}")),
+            };
+            self.line(format!("mov.u32 {dest}, {sys}"));
+            return Ok(dest);
+        }
+        if bank == 4
+            && base.is_empty()
+            && bytes == 8
+            && self.table.is_some_and(|(addr, _)| addr == off as u64)
+        {
+            self.line("mov.u64 %wide, 0".into());
+            return Ok(dest);
+        }
+        if bank == 2 {
+            pass(bytes == 4 && self.bank.len() <= 4096, "bank2 type")?;
+            if base.is_empty() {
+                let start = usize::try_from(off).map_err(|_| "offset")?;
+                let raw = self.bank.get(start..start + 4).ok_or("constant bounds")?;
+                return Ok(u32::from_le_bytes(raw.try_into().unwrap()).to_string());
+            }
+            let key = reg(base)?;
+            self.line(format!("mov.b32 {dest}, 0"));
+            for (i, v) in self.bank.chunks_exact(4).enumerate() {
+                self.line(format!("setp.eq.u32 %cond, {key}, {}", 4 * i as i64 - off));
+                self.line(format!(
+                    "@%cond mov.b32 {dest}, {}",
+                    u32::from_le_bytes(v.try_into().unwrap())
+                ));
+            }
+            return Ok(dest);
+        }
+        pass(bank == 0, "unsupported constant bank")?;
+        let offset = off - 352;
+        if !base.is_empty() {
+            self.local = true;
+            self.line(format!("add.u32 %ptr, %localbase, {}", reg(base)?));
+            self.line(format!("add.u32 %ptr, %ptr, {}", offset as u32));
+            self.line(format!("ld.local.{kind} {dest}, [%ptr]"));
+        } else {
+            // ptxas combines adjacent 32-bit parameters into one load.
+            if bytes == 8 && self.args.iter().any(|a| a.start + a.size == offset + 4) {
+                let mut halves = Vec::new();
+                for pos in [offset, offset + 4] {
+                    let (i, arg) = self
+                        .args
+                        .iter()
+                        .enumerate()
+                        .find(|(_, a)| pos >= a.start && pos + 4 <= a.start + a.size)
+                        .ok_or("split parameter")?;
+                    let delta = pos - arg.start;
+                    let t = self.temp();
+                    self.line(format!("ld.param.u32 {t}, [arg{i}+{delta}]"));
+                    halves.push(t);
+                }
+                self.line(format!("mov.b64 {dest}, {{{}, {}}}", halves[0], halves[1]));
+                return Ok(dest);
+            }
+            let (i, arg) = self
+                .args
+                .iter()
+                .enumerate()
+                .find(|(_, a)| offset >= a.start && offset + bytes <= a.start + a.size)
+                .ok_or_else(|| {
+                    format!(
+                        "argument {offset} width {bytes} {:?}",
+                        self.args
+                            .iter()
+                            .map(|a| (a.start, a.size))
+                            .collect::<Vec<_>>()
+                    )
+                })?;
+            self.line(format!(
+                "ld.param.{kind} {dest}, [arg{i}+{}]",
+                offset - arg.start
+            ))
+        }
+        Ok(dest)
+    }
+    fn val(&mut self, s: &str, float: bool) -> Res<String> {
+        let neg = s.starts_with('-');
+        let abs = s.contains('|');
+        let src = s.trim_start_matches(['-', '+', '~']).trim_matches('|');
+        let ty = if float { "f32" } else { "s32" };
+        let mut v = if src.starts_with("c[") {
+            self.constant(src, "u32")?
+        } else if src.starts_with('R') || src.starts_with("UR") {
+            reg(src)?
+        } else if float {
+            return Ok(format!("0f{:08x}", self.raw));
+        } else {
+            return Ok((num(s)? as u32).to_string());
+        };
+        if v == "0" && float {
+            v = "0f00000000".into()
+        }
+        for op in [
+            if abs { Some("abs") } else { None },
+            if neg { Some("neg") } else { None },
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let t = self.temp();
+            self.line(format!("{op}.{ty} {t}, {v}"));
+            v = t
+        }
+        if s.starts_with('~') {
+            let t = self.temp();
+            self.line(format!("not.b32 {t}, {v}"));
+            v = t
+        }
+        Ok(v)
+    }
+    fn addr64(&mut self, s: &str) -> Res<()> {
+        if s.starts_with("c[") {
+            self.constant(s, "u64")?;
+        } else if matches!(s, "RZ" | "URZ") {
+            self.line("mov.u64 %wide, 0".into())
+        } else {
+            self.line(format!("mov.b64 %wide, {}", pair(s)?))
+        }
+        Ok(())
+    }
+    fn op(&mut self, pc: i64, op: &str, x: &[&str]) -> Res<()> {
+        let get = |i: usize| x.get(i).copied().ok_or_else(|| format!("operand {i}"));
+        macro_rules! r {
+            ($i:expr) => {
+                reg(get($i)?)?
+            };
+        }
+        macro_rules! v {
+            ($i:expr) => {
+                self.val(get($i)?, false)?
+            };
+        }
+        macro_rules! f {
+            ($i:expr) => {
+                self.val(get($i)?, true)?
+            };
+        }
+        macro_rules! line{($($z:tt)*)=>{{let text=format!($($z)*);self.line(text)}}}
+        let s = if op.starts_with('U') { &op[1..] } else { op };
+        let root = s.split('.').next().unwrap();
+        let sign = if s.contains(".U32") { "u32" } else { "s32" };
+        match root {
+            "NOP" | "BSSY" | "BSYNC" | "YIELD" => (),
+            // BREAK removes lanes from a BSSY reconvergence set. Control
+            // transfers are explicit BRA/EXIT instructions in this listing.
+            "BREAK" if op == "BREAK" && matches!(x, ["B0" | "B1" | "B2" | "B3" | "B4" | "B5"]) => {
+                ()
+            }
+            "EXIT" => {
+                if get(0)?.is_empty() {
+                    line!("ret")
+                } else {
+                    line!("@{} ret", pred(get(0)?)?)
+                }
+            }
+            "BRA" => {
+                let dst = num(get(x.len() - 1)?)?;
+                if dst != pc {
+                    if x.len() == 2 && x[0] != "~URZ" {
+                        line!("@{} bra L{dst}", pred(x[0])?)
+                    } else {
+                        line!("bra L{dst}")
+                    }
+                }
+            }
+            "BRX" => {
+                let (a, k) = get(0)?.split_once(' ').ok_or("brx")?;
+                pass(
+                    !self.bank.is_empty() && self.bank.len() <= 512,
+                    "branch table",
+                )?;
+                for raw in self.bank.chunks_exact(4) {
+                    let val = i32::from_le_bytes(raw.try_into().unwrap());
+                    let target = pc + 16 + num(k)? + val as i64;
+                    line!("setp.eq.s32 %cond, {}, {val}", reg(a)?);
+                    line!("@%cond bra L{target}");
+                }
+                line!("trap");
+            }
+            "CALL" if s.contains(".REL") => line!("bra L{}", num(get(0)?)?),
+            "RET" => {
+                let addr = reg(get(0)?.split_whitespace().next().unwrap())?;
+                for j in 0..self.returns.len() {
+                    let dest = self.returns[j];
+                    line!("setp.eq.u32 %cond, {addr}, {dest}");
+                    line!("@%cond bra L{dest}");
+                }
+                line!("trap")
+            }
+            "S2R" | "S2UR" => {
+                let src = match get(1)? {
+                    "SR_TID.X" => "%tid.x",
+                    "SR_TID.Y" => "%tid.y",
+                    "SR_TID.Z" => "%tid.z",
+                    "SR_CTAID.X" => "%ctaid.x",
+                    "SR_CTAID.Y" => "%ctaid.y",
+                    "SR_CTAID.Z" => "%ctaid.z",
+                    "SR_GEMASK" => "%lanemask_ge",
+                    "SR_LTMASK" => "%lanemask_lt",
+                    "SR_LANEID" => "%laneid",
+                    _ => return Err("special register".into()),
+                };
+                line!("mov.u32 {}, {src}", r!(0))
+            }
+            "CS2R" if get(1)? == "SRZ" => line!("mov.b64 {}, 0", pair(get(0)?)?),
+            "MOV" => line!("mov.b32 {}, {}", r!(0), v!(1)),
+            "LDC" => {
+                let src = get(1)?;
+                if src != "c[0x0][0x118]" {
+                    let kind = match s {
+                        "LDC.64" => "u64",
+                        "LDC.U8" => "u8",
+                        "LDC.S8" => "s8",
+                        "LDC" => "u32",
+                        _ => return Err("LDC type".into()),
+                    };
+                    let v = self.constant(src, kind)?;
+                    if kind == "u64" {
+                        line!("mov.b64 {}, {v}", pair(get(0)?)?)
+                    } else {
+                        line!("mov.b32 {}, {v}", r!(0))
+                    }
+                }
+            }
+            "IMAD" if get(1)?.starts_with("P") && (s.contains(".HI") || s.contains(".WIDE")) => {
+                let (a, b) = (v!(2), v!(3));
+                self.addr64(get(4)?)?;
+                line!("mul.wide.{sign} %prod, {a}, {b}");
+                line!("add.u64 %wide, %prod, %wide");
+                line!("setp.lt.u64 {}, %wide, %prod", r!(1));
+                if s.contains(".HI") {
+                    line!("mov.b64 {{%tmp, {}}}, %wide", r!(0))
+                } else {
+                    line!("mov.b64 {}, %wide", pair(get(0)?)?)
+                }
+            }
+            "IMAD" => {
+                let (a, b) = (v!(1), v!(2));
+                if s.contains("WIDE") || s.contains(".HI") {
+                    self.addr64(get(3)?)?;
+                    line!("mad.wide.{sign} %wide, {a}, {b}, %wide");
+                    if s.contains(".HI") {
+                        line!("mov.b64 {{%tmp, {}}}, %wide", r!(0))
+                    } else {
+                        line!("mov.b64 {}, %wide", pair(get(0)?)?)
+                    }
+                } else {
+                    let c = v!(3);
+                    if s.ends_with(".X") {
+                        line!("selp.u32 %tmp, 1, 0, {}", pred(get(4)?)?);
+                        line!("add.u32 %tmp, %tmp, {c}");
+                        line!("mad.lo.u32 {}, {a}, {b}, %tmp", r!(0))
+                    } else {
+                        line!("mad.lo.u32 {}, {a}, {b}, {c}", r!(0))
+                    }
+                }
+            }
+            "IADD3" => {
+                let ext = s.ends_with(".X");
+                let j = if get(2)?.starts_with('P') || get(2)?.starts_with("UP") {
+                    3
+                } else if get(1)?.starts_with('P') || get(1)?.starts_with("UP") {
+                    2
+                } else {
+                    1
+                };
+                let (a, b, c) = (v!(j), v!(j + 1), v!(j + 2));
+                line!("add.u32 %tmp, {a}, {b}");
+                if j >= 2 {
+                    line!("setp.lt.u32 {}, %tmp, {a}", r!(1))
+                }
+                if j == 3 {
+                    line!("add.u32 %carry, %tmp, {c}");
+                    line!("setp.lt.u32 {}, %carry, %tmp", r!(2))
+                }
+                if ext {
+                    for &flag in &x[j + 3..] {
+                        if flag != "!PT" && flag != "!UPT" {
+                            line!("selp.u32 %carry, 1, 0, {}", pred(flag)?);
+                            line!("add.u32 %tmp, %tmp, %carry")
+                        }
+                    }
+                }
+                line!("add.u32 {}, %tmp, {c}", r!(0))
+            }
+            "ISETP" | "FSETP" => {
+                let float = root == "FSETP";
+                let cmp = s
+                    .split('.')
+                    .nth(1)
+                    .ok_or("comparison")?
+                    .to_ascii_lowercase();
+                let (a, b) = (self.val(get(2)?, float)?, self.val(get(3)?, float)?);
+                let ty = if float { "f32" } else { sign };
+                let dst = r!(0);
+                if s.ends_with(".EX") {
+                    let low = pred(get(5)?)?;
+                    let strict = match cmp.as_str() {
+                        "ge" | "gt" => "gt",
+                        "le" | "lt" => "lt",
+                        "eq" | "ne" => &cmp,
+                        _ => return Err("extended comparison".into()),
+                    };
+                    if strict == "eq" || strict == "ne" {
+                        let op = if strict == "eq" { "and" } else { "or" };
+                        line!("setp.{strict}.{op}.{ty} %cond, {a}, {b}, {low}");
+                    } else {
+                        line!("setp.eq.and.{ty} %cond, {a}, {b}, {low}");
+                        line!("setp.{strict}.or.{ty} %cond, {a}, {b}, %cond")
+                    }
+                } else {
+                    let ftz = if s.contains(".FTZ") { ".ftz" } else { "" };
+                    line!("setp.{cmp}{ftz}.{ty} %cond, {a}, {b}")
+                }
+                let comb = if s.contains(".OR") { "or" } else { "and" };
+                let q = pred(get(4)?)?;
+                if q.starts_with('!') {
+                    line!("not.pred %negp, {}", &q[1..])
+                }
+                line!(
+                    "{comb}.pred {dst}, %cond, {}",
+                    if q.starts_with('!') { "%negp" } else { &q }
+                )
+            }
+            "SEL" | "FSEL" => {
+                let (a, b) = (
+                    self.val(get(1)?, root == "FSEL")?,
+                    self.val(get(2)?, root == "FSEL")?,
+                );
+                let q = pred(get(3)?)?;
+                if let Some(p) = q.strip_prefix('!') {
+                    line!("selp.b32 {}, {b}, {a}, {p}", r!(0))
+                } else {
+                    line!("selp.b32 {}, {a}, {b}, {q}", r!(0))
+                }
+            }
+            "IMNMX" => {
+                let (a, b) = (v!(1), v!(2));
+                line!("min.{sign} %tmp, {a}, {b}");
+                line!("max.{sign} %carry, {a}, {b}");
+                line!("selp.b32 {}, %tmp, %carry, {}", r!(0), pred(get(3)?)?)
+            }
+
+            "LEA" => {
+                let j = if get(1)?.trim_start_matches('U').starts_with('P') {
+                    2
+                } else {
+                    1
+                };
+                let (a, b) = (v!(j), v!(j + 1));
+                let hi = s.contains(".HI");
+                let ext = s.contains(".X");
+                let k = num(get(x.len() - 1 - usize::from(ext))?)?;
+                if hi {
+                    let high = if s.contains(".SX32") {
+                        line!("shr.s32 %carry, {a}, 31");
+                        "%carry".to_owned()
+                    } else {
+                        v!(j + 2)
+                    };
+                    line!("mov.b64 %wide, {{{a}, {high}}}");
+                    line!("shr.u64 %wide, %wide, {}", 32 - k);
+                    line!("cvt.u32.u64 %tmp, %wide")
+                } else {
+                    line!("shl.b32 %tmp, {a}, {k}")
+                }
+                if ext {
+                    line!("selp.u32 %carry, 1, 0, {}", pred(get(x.len() - 1)?)?);
+                    line!("add.u32 %tmp, %tmp, %carry")
+                }
+                line!("add.u32 %carry, %tmp, {b}");
+                if j == 2 {
+                    line!("setp.lt.u32 {}, %carry, %tmp", r!(1))
+                }
+                line!("mov.b32 {}, %carry", r!(0))
+            }
+            "SHF" => {
+                let (a, b, c) = (v!(1), v!(2), v!(3));
+                if s.ends_with("64.HI") || s.ends_with("64") || s == "SHF.L.U32.HI" {
+                    line!("mov.b64 %wide, {{{a}, {c}}}");
+                    if s.contains(".L.") {
+                        line!("shl.b64 %wide, %wide, {b}");
+                        line!("mov.b64 {{%tmp, {}}}, %wide", r!(0))
+                    } else {
+                        line!("shr.u64 %wide, %wide, {b}");
+                        line!("cvt.u32.u64 {}, %wide", r!(0))
+                    }
+                } else if s.contains(".L.") {
+                    line!("shl.b32 {}, {a}, {b}", r!(0))
+                } else {
+                    line!("shr.{sign} {}, {c}, {b}", r!(0))
+                }
+            }
+            "LOP3" | "PLOP3" => {
+                let isp = root == "PLOP3";
+                let j = if isp || x.len() == 7 { 2 } else { 1 };
+                let lut = num(get(j + 3)?)? as u8;
+                let mut data = Vec::new();
+                for idx in j..j + 3 {
+                    if isp {
+                        let t = self.temp();
+                        line!("selp.u32 {t}, 0xffffffff, 0, {}", pred(get(idx)?)?);
+                        data.push(t)
+                    } else {
+                        data.push(v!(idx))
+                    }
+                }
+                let (a, b) = (&data[0], &data[1]);
+                match lut {
+                    0x33 => line!("not.b32 %tmp, {b}"),
+                    0xc0 => line!("and.b32 %tmp, {a}, {b}"),
+                    0xfc => line!("or.b32 %tmp, {a}, {b}"),
+                    0x3c => line!("xor.b32 %tmp, {a}, {b}"),
+                    _ => {
+                        line!("mov.b32 %tmp, 0");
+                        for bit in 0..8 {
+                            if lut & (1 << bit) == 0 {
+                                continue;
+                            }
+                            line!("mov.b32 %carry, 0xffffffff");
+                            for (i, val) in data.iter().enumerate() {
+                                if bit & (4 >> i) == 0 {
+                                    line!("not.b32 %nt, {val}");
+                                    line!("and.b32 %carry, %carry, %nt")
+                                } else {
+                                    line!("and.b32 %carry, %carry, {val}")
+                                }
+                            }
+                            line!("or.b32 %tmp, %tmp, %carry")
+                        }
+                    }
+                }
+                if j == 2 && get(0)? != "PT" {
+                    line!("setp.ne.u32 {}, %tmp, 0", r!(0))
+                }
+                if !isp && get(j - 1)? != "RZ" {
+                    line!("mov.b32 {}, %tmp", r!(j - 1))
+                }
+            }
+            "P2R" if get(2)? == "RZ" => {
+                let mask = num(get(3)?)?;
+                line!("mov.u32 {}, 0", r!(0));
+                for bit in 0..7 {
+                    if mask & (1 << bit) != 0 {
+                        line!("@%p{bit} or.b32 {}, {}, {}", r!(0), r!(0), 1 << bit)
+                    }
+                }
+            }
+            "F2F" if s == "F2F.F32.F64" => {
+                self.addr64(get(1)?)?;
+                line!("cvt.rn.f32.f64 {}, %wide", r!(0))
+            }
+            "F2F" if s == "F2F.F64.F32" => {
+                line!("cvt.f64.f32 %wide, {}", f!(1));
+                line!("mov.b64 {}, %wide", pair(get(0)?)?)
+            }
+            "F2FP" if s.ends_with(".PACK_AB") => {
+                let ty = if s.contains("BF16") { "bf16" } else { "f16" };
+                line!("cvt.rn.{ty}.f32 %ha, {}", f!(1));
+                line!("cvt.rn.{ty}.f32 %hb, {}", f!(2));
+                line!("mov.b32 {}, {{%hb, %ha}}", r!(0))
+            }
+            "HADD2"
+                if matches!(s, "HADD2" | "HADD2.BF16")
+                    && matches!(get(2)?, "-RZ.H0_H0" | "-RZ") =>
+            {
+                let src = get(1)?.strip_prefix('-').ok_or("negative half")?;
+                if let Some((base, lane)) = src.split_once('.') {
+                    pass(matches!(lane, "H0_H0" | "H1_H1"), "half swizzle")?;
+                    line!("mov.b32 {{%ha, %hb}}, {}", reg(base)?);
+                    let h = if lane == "H0_H0" { "%ha" } else { "%hb" };
+                    line!("mov.b32 %tmp, {{{h}, {h}}}");
+                    line!("xor.b32 {}, %tmp, 0x80008000", r!(0))
+                } else {
+                    line!("xor.b32 {}, {}, 0x80008000", r!(0), reg(src)?)
+                }
+            }
+            "HADD2" if s == "HADD2.F32" && get(1)? == "-RZ" => {
+                let (a, h) = get(2)?.split_once('.').ok_or("half")?;
+                pass(matches!(h, "H0_H0" | "H1_H1"), "half swizzle")?;
+                line!("mov.b32 {{%ha, %hb}}, {}", reg(a)?);
+                line!(
+                    "cvt.f32.f16 {}, {}",
+                    r!(0),
+                    if h == "H0_H0" { "%ha" } else { "%hb" }
+                )
+            }
+            "PRMT" => line!("prmt.b32 {}, {}, {}, {}", r!(0), v!(1), v!(3), v!(2)),
+            "FLO" => {
+                line!("clz.b32 %tmp, {}", v!(1));
+                line!("sub.u32 {}, 31, %tmp", r!(0))
+            }
+            "POPC" => line!("popc.b32 {}, {}", r!(0), v!(1)),
+            "BREV" => line!("brev.b32 {}, {}", r!(0), v!(1)),
+            "DMUL" if get(2)? == "c[0x2][0x0]" => {
+                let bits = u64::from_le_bytes(
+                    self.bank
+                        .get(..8)
+                        .ok_or("constant2 double")?
+                        .try_into()
+                        .unwrap(),
+                );
+                self.addr64(get(1)?)?;
+                line!("mul.rn.f64 %wide, %wide, 0d{bits:016x}");
+                line!("mov.b64 {}, %wide", pair(get(0)?)?)
+            }
+            "LDG" if s == "LDG.E.CONSTANT" => {
+                let src = get(1)?
+                    .strip_prefix('[')
+                    .and_then(|x| x.strip_suffix(".64]"))
+                    .ok_or("table addressing")?;
+                let (_, table) = self.table.ok_or("unresolved constant table")?;
+                line!("mov.u32 %tmp, {}", reg(src)?);
+                line!("mov.u32 {}, 0", r!(0));
+                for (i, word) in table.chunks_exact(4).enumerate() {
+                    line!("setp.eq.u32 %cond, %tmp, {}", 4 * i);
+                    line!(
+                        "@%cond mov.u32 {}, {}",
+                        r!(0),
+                        u32::from_le_bytes(word.try_into().unwrap())
+                    )
+                }
+            }
+            "LD" | "ST" | "LDG" | "STG" | "LDS" | "STS" => {
+                let load = root.starts_with("LD");
+                let shared = root.ends_with('S');
+                let t = get(usize::from(!load))?;
+                let mem = get(usize::from(load))?.trim_matches(['[', ']']);
+                let (base, off) = address(mem)?;
+                let space = if shared { "shared" } else { "global" };
+                let adr = if shared {
+                    self.shared = true;
+                    let (r, m) = base.split_once(".X").unwrap_or((base, "1"));
+                    if r.is_empty() {
+                        line!("mov.u32 %ptr, %smem")
+                    } else {
+                        line!("mad.lo.u32 %ptr, {}, {}, %smem", reg(r)?, num(m)?)
+                    }
+                    "%ptr"
+                } else {
+                    self.addr64(base.trim_end_matches(".64"))?;
+                    "%wide"
+                };
+                let ty = if s.contains(".U8") {
+                    "u8"
+                } else if s.contains(".U16") {
+                    "u16"
+                } else if s.contains(".S16") {
+                    "s16"
+                } else if s.contains(".S8") {
+                    "s8"
+                } else {
+                    "u32"
+                };
+                let (width, values) = if s.contains(".128") {
+                    (
+                        "v4.",
+                        format!(
+                            "{{{}, {}, {}, {}}}",
+                            reg(t)?,
+                            next(t, 1)?,
+                            next(t, 2)?,
+                            next(t, 3)?
+                        ),
+                    )
+                } else if s.contains(".64") {
+                    ("v2.", pair(t)?)
+                } else {
+                    ("", reg(t)?)
+                };
+                if s.contains(".STRONG") {
+                    line!("membar.gl")
+                }
+                if load {
+                    line!("ld.{space}.{width}{ty} {values}, [{adr}+{off}]")
+                } else {
+                    line!("st.{space}.{width}{ty} [{adr}+{off}], {values}")
+                }
+                if s.contains(".STRONG") {
+                    line!("membar.gl")
+                }
+            }
+            "HFMA2" if s.ends_with(".MMA") && get(1)? == "-RZ" && get(2)? == "RZ" => {
+                line!("mov.b32 {}, {}", r!(0), self.raw)
+            }
+            "I2F" => {
+                let ty = if s.contains(".U32") {
+                    "u32"
+                } else if s.contains(".S16") {
+                    "s16"
+                } else if s.contains(".U16") {
+                    "u16"
+                } else {
+                    "s32"
+                };
+                if s.contains("64") {
+                    self.addr64(get(1)?)?;
+                    let ty = if s.contains("U64") { "u64" } else { "s64" };
+                    let rnd = if s.ends_with(".RP") { "rp" } else { "rn" };
+                    if s.contains("F64") {
+                        line!("cvt.{rnd}.f64.{ty} %wide, %wide");
+                        line!("mov.b64 {}, %wide", pair(get(0)?)?)
+                    } else {
+                        line!("cvt.{rnd}.f32.{ty} {}, %wide", r!(0))
+                    }
+                    return Ok(());
+                }
+                let rnd = if s.ends_with(".RP") { "rp" } else { "rn" };
+                line!("cvt.{rnd}.f32.{ty} {}, {}", r!(0), v!(1))
+            }
+            "F2I" => {
+                if s.contains("64") {
+                    let ty = if s.contains("U64") { "u64" } else { "s64" };
+                    if s.contains("F64") {
+                        self.addr64(get(1)?)?;
+                        line!("cvt.rzi.{ty}.f64 %wide, %wide")
+                    } else {
+                        line!("cvt.rzi.{ty}.f32 %wide, {}", f!(1))
+                    }
+                    line!("mov.b64 {}, %wide", pair(get(0)?)?);
+                    return Ok(());
+                }
+                let rnd = if s.contains("TRUNC") { "rzi" } else { "rni" };
+                let ftz = if s.contains(".FTZ") { ".ftz" } else { "" };
+                line!("cvt.{rnd}{ftz}.{sign}.f32 {}, {}", r!(0), f!(1))
+            }
+            "MUFU" => {
+                let op = match s {
+                    "MUFU.EX2" => "ex2.approx.ftz",
+                    "MUFU.RCP" => "rcp.approx.ftz",
+                    "MUFU.RSQ" => "rsqrt.approx.ftz",
+                    _ => return Err("MUFU".into()),
+                };
+                line!("{op}.f32 {}, {}", r!(0), f!(1))
+            }
+            "FADD" | "FMUL" | "FFMA" => {
+                let rnd = match s.split('.').nth(1) {
+                    Some("RM") => "rm",
+                    Some("RP") => "rp",
+                    Some("RZ") => "rz",
+                    _ => "rn",
+                };
+                let extra = match (s.contains(".FTZ"), s.contains(".SAT")) {
+                    (true, true) => ".ftz.sat",
+                    (true, false) => ".ftz",
+                    (false, true) => ".sat",
+                    (false, false) => "",
+                };
+                let op = match root {
+                    "FADD" => "add",
+                    "FMUL" => "mul",
+                    _ => "fma",
+                };
+                let args = (1..x.len())
+                    .map(|idx| self.val(x[idx], true))
+                    .collect::<Res<Vec<_>>>()?;
+                line!("{op}.{rnd}{extra}.f32 {}, {}", r!(0), args.join(", "))
+            }
+            "FCHK" => {
+                let a = f!(1);
+                let b = f!(2);
+                for (src, p) in [(a, "%cond"), (b, "%negp")] {
+                    line!("and.b32 %tmp, {src}, 0x7f800000");
+                    line!("sub.u32 %tmp, %tmp, 0x800000");
+                    line!("setp.ge.u32 {p}, %tmp, 0x7e800000");
+                }
+                line!("or.pred {}, %cond, %negp", r!(0));
+            }
+            "SHFL" => {
+                let op = s.split('.').nth(1).ok_or("shuffle")?.to_ascii_lowercase();
+                let dst = if get(0)? == "PT" {
+                    r!(1)
+                } else {
+                    format!("{}|{}", r!(1), r!(0))
+                };
+                line!(
+                    "shfl.sync.{op}.b32 {dst}, {}, {}, {}, 0xffffffff",
+                    v!(2),
+                    v!(3),
+                    v!(4)
+                )
+            }
+            "NANOSLEEP" => line!("nanosleep.u32 {}", v!(0)),
+            "ERRBAR" | "CCTL" => line!("membar.gl"),
+            "ATOMG" if s == "ATOMG.E.ADD.STRONG.GPU" => {
+                self.addr64(get(2)?.trim_matches(['[', ']']).trim_end_matches(".64"))?;
+                line!("atom.global.add.u32 {}, [%wide], {}", r!(1), v!(3))
+            }
+            "BAR" => line!("bar.sync {}", v!(0)),
+            "WARPSYNC" => line!("bar.warp.sync 0xffffffff"),
+            "MEMBAR" => line!("membar.{}", if s.ends_with("CTA") { "cta" } else { "gl" }),
+            "VOTE" | "VOTEU" => {
+                let q = pred(get(x.len() - 1)?)?;
+                if x.len() == 3 {
+                    line!("vote.sync.ballot.b32 {}, {q}, 0xffffffff", r!(0))
+                }
+                let dst = get(x.len() - 2)?;
+                if !dst.ends_with('T') {
+                    line!(
+                        "vote.sync.{}.pred {}, {q}, 0xffffffff",
+                        if s.ends_with("ALL") { "all" } else { "any" },
+                        reg(dst)?
+                    )
+                }
+            }
+            _ => return Err(format!("unsupported {s}")),
+        }
+        Ok(())
+    }
+}
+fn address(s: &str) -> Res<(&str, i64)> {
+    if s.starts_with('0') {
+        return Ok(("", num(s)?));
+    }
+    if let Some((r, k)) = s.split_once('+') {
+        return Ok((r, num(k)?));
+    }
+    if let Some((r, k)) = s.split_once('-') {
+        return Ok((r, -num(k)?));
+    }
+    Ok((s, 0))
+}
+
+pub fn lower(
+    name: &str,
+    listing: &str,
+    info: &[u8],
+    bank: &[u8],
+    code: Option<&[u8]>,
+    smem: u64,
+    table: Option<(u64, &[u8])>,
+) -> Res<String> {
+    pass(
+        name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "entry name",
+    )?;
+    let mut e = Emitter {
+        table,
+        args: params(info)?,
+        bank,
+        body: String::new(),
+        tmp: 0,
+        raw: 0,
+        returns: vec![],
+        local: false,
+        shared: false,
+    };
+    let mut ins = vec![];
+    let mut labels = std::collections::BTreeSet::new();
+    let mut lines = listing.lines();
+    while let Some(l) = lines.next() {
+        let Some((pc, rest)) = l.trim().strip_prefix("/*").and_then(|l| l.split_once("*/")) else {
+            continue;
+        };
+        let Some((text, raw)) = rest.split_once(';') else {
+            continue;
+        };
+        let pc = i64::from_str_radix(pc, 16).map_err(|_| "pc")?;
+        pass(pc == ins.len() as i64 * 16, "noncontiguous SASS")?;
+        let parse = |s: &str| {
+            u64::from_str_radix(
+                s.split_once("0x")
+                    .ok_or("missing hex")?
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .ok_or("missing bits")?,
+                16,
+            )
+            .map_err(|_| "word")
+        };
+        let lo = parse(raw)?;
+        let hi = parse(lines.next().ok_or("missing high word")?)?;
+        if let Some(code) = code {
+            let i = pc as usize;
+            pass(
+                code.get(i..i + 8) == Some(&lo.to_le_bytes())
+                    && code.get(i + 8..i + 16) == Some(&hi.to_le_bytes()),
+                "disassembly mismatch",
+            )?
+        }
+        let text = text
+            .replace(".reuse", "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.contains("CALL.REL") {
+            e.returns.push(pc + 16);
+            labels.insert(pc + 16);
+        }
+        if text.contains("BRA ") || text.contains("BRA.DIV ") || text.contains("CALL.REL") {
+            labels.insert(num(text.split_whitespace().last().ok_or("target")?)?);
+        }
+        if let Some((_, tail)) = text.split_once("BRX ") {
+            let k = num(tail.split_whitespace().last().ok_or("BRX")?)?;
+            for v in bank.chunks_exact(4) {
+                labels.insert(pc + 16 + k + i32::from_le_bytes(v.try_into().unwrap()) as i64);
+            }
+        }
+        ins.push((pc, text, (lo >> 32) as u32))
+    }
+    pass(
+        !ins.is_empty() && code.map_or(true, |c| c.len() == ins.len() * 16),
+        "incomplete SASS",
+    )?;
+    let mut skip_to = 0;
+    for (idx, (pc, text, raw)) in ins.iter().cloned().enumerate() {
+        if idx < skip_to {
+            continue;
+        }
+        if text.contains("c[0x4]") {
+            let block: Vec<_> = ins[idx..]
+                .iter()
+                .take(32)
+                .take_while(|(_, op, _)| !op.contains("CALL.ABS"))
+                .collect();
+            if block.iter().any(|(_, op, _)| op.starts_with("LEPC "))
+                && block.iter().all(|(p, s, _)| {
+                    (*p == pc || !labels.contains(p))
+                        && [
+                            "IMAD", "MOV", "LDC", "LEPC", "IADD3", "HFMA2", "UMOV", "ULDC",
+                        ]
+                        .iter()
+                        .any(|op| s.starts_with(op))
+                })
+                && ins
+                    .get(idx + block.len())
+                    .is_some_and(|(_, op, _)| op.starts_with("CALL.ABS.NOINC R"))
+            {
+                if labels.contains(&pc) {
+                    writeln!(e.body, "L{pc}:").unwrap()
+                }
+                e.line("trap".into());
+                skip_to = idx + block.len() + 1;
+                continue;
+            }
+        }
+
+        e.tmp = 0;
+        e.raw = raw;
+        if labels.contains(&pc) {
+            writeln!(e.body, "L{pc}:").unwrap()
+        }
+        let (guard, op) = if text.starts_with('@') {
+            text.split_once(' ').ok_or("guard")?
+        } else {
+            ("", &text[..])
+        };
+        if guard == "@!PT" {
+            continue;
+        }
+        let (op, operands) = op.split_once(' ').unwrap_or((op, ""));
+        let x: Vec<_> = operands.split(',').map(str::trim).collect();
+        if !guard.is_empty() {
+            let p = pred(&guard[1..])?;
+            let neg = if let Some(s) = p.strip_prefix('!') {
+                s.to_string()
+            } else {
+                format!("!{p}")
+            };
+            writeln!(e.body, "@{neg} bra skip{pc};").unwrap();
+        }
+        e.op(pc, op, &x)
+            .map_err(|err| format!("{pc:#x}: {text} ({err})"))?;
+        pass(e.tmp < 32, "temporary overflow")?;
+        if !guard.is_empty() {
+            writeln!(e.body, "skip{pc}:").unwrap()
+        }
+    }
+    let args = e
+        .args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| format!(".param .align {} .b8 arg{i}[{}]", a.align, a.size))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = format!(
+        ".version 7.1\n.target sm_80\n.address_size 64\n.visible .entry {name}({args})\n{{\n"
+    );
+    for (ty, names) in [
+        ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase"),
+        ("b64", "wide prod"),
+        ("b16", "ha hb"),
+        ("pred", "p<8> q<8> yes cond negp"),
+    ] {
+        for reg in names.split_whitespace() {
+            writeln!(out, ".reg .{ty} %{reg};").unwrap()
+        }
+    }
+    if e.shared {
+        pass(smem > 0, "missing shared storage")?;
+        writeln!(
+            out,
+            ".shared .align 16 .b8 scratch[{smem}];\nmov.u32 %smem, scratch;"
+        )
+        .unwrap()
+    }
+    if e.local {
+        out.push_str(".local .align 16 .b8 params[4096];\nmov.u32 %localbase, params;\n");
+        for (i, a) in e.args.iter().enumerate() {
+            let step = if a.size % 4 == 0 { 4 } else { 1 };
+            for j in (0..a.size).step_by(step) {
+                writeln!(
+                    out,
+                    "ld.param.u{} %tmp, [arg{i}+{j}];\nst.local.u{} [%localbase+{}], %tmp;",
+                    step * 8,
+                    step * 8,
+                    a.start + j
+                )
+                .unwrap()
+            }
+        }
+    }
+    out.push_str("setp.eq.u32 %yes, 0, 0;\n");
+    out.push_str(&e.body);
+    out.push_str("}\n");
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object::{Object, ObjectSection};
+
+    #[test]
+    fn cross_check_listing_with_elf() {
+        let image =
+            object::File::parse(&include_bytes!("../../examples/store_tid.cubin")[..]).unwrap();
+        let section = |s: &str| image.section_by_name(s).unwrap().data().unwrap();
+        let code = section(".text.store_tid");
+        let meta = section(".nv.info.store_tid");
+        let listing = include_str!("../../examples/store_tid.sass");
+        let compile = |words: &[u8]| lower("store_tid", listing, meta, &[], Some(words), 0, None);
+        let ptx = compile(code).unwrap();
+        assert!(ptx.contains("st.global.u32"));
+        assert!(ptx.contains("%tid.x"));
+        let mut bad = code.to_vec();
+        bad[9] ^= 1;
+        assert!(compile(&bad).unwrap_err().contains("mismatch"));
+        assert!(compile(&code[..code.len() - 16]).is_err());
+    }
+
+    fn single(text: &str) -> Res<String> {
+        let listing =
+            format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
+        lower("probe", &listing, &[], &[], Some(&[0; 16]), 0, None)
+    }
+
+    #[test]
+    fn break_requires_barrier_register() {
+        assert!(single("@P0 BREAK B1").is_ok());
+        assert!(single("BREAK R1").is_err());
+    }
+
+    #[test]
+    fn reduction_exit_requires_both_predicates() {
+        let ptx = single("@P0 EXIT P1").unwrap();
+        assert!(ptx.contains("@!%p0 bra skip0;\n@%p1 ret;\nskip0:"));
+        assert!(single("@!P0 EXIT")
+            .unwrap()
+            .contains("@%p0 bra skip0;\nret;"));
+    }
+
+    #[test]
+    fn indirect_call_cannot_disappear() {
+        assert!(single("CALL.ABS.NOINC R2").is_err());
+        assert!(single("ULDC.64 UR8, c[0x4][0x70]").is_err());
+        assert!(single("UNSUPPORTED R0").is_err());
+    }
+
+    #[test]
+    fn mixed_width_layout() {
+        let mut metadata = Vec::new();
+        for (i, (off, width)) in [
+            (0u16, 4u32),
+            (4, 1),
+            (8, 24),
+            (32, 1),
+            (33, 1),
+            (36, 12),
+            (48, 8),
+        ]
+        .into_iter()
+        .enumerate()
+        .rev()
+        {
+            metadata.extend([4, 23, 12, 0, 0, 0, 0, 0]);
+            metadata.extend((i as u16).to_le_bytes());
+            metadata.extend(off.to_le_bytes());
+            metadata.extend((width << 18).to_le_bytes());
+        }
+        let result = params(&metadata).unwrap();
+        assert_eq!(result[2].start, 8);
+        assert_eq!(result[5].align, 4);
+        assert_eq!(result[6].align, 8);
+        metadata[10] = 35;
+        assert!(params(&metadata).is_err());
+    }
+}

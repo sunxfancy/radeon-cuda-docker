@@ -1,0 +1,44 @@
+[
+  {
+    "file": "z.tar.gz",
+    "url": "https://github.com/vosen/ZLUDA/releases/download/v7-preview.24/zluda-linux-ddfd719e.tar.gz",
+    "sha256": "19fa1f6b27ffc4d9ed81c838f2dbd5034d87e5861d7f5fcde6d33bbd6e0222f9",
+    "size": 41857745
+  },
+  {
+    "file": "dx.deb",
+    "url": "https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb",
+    "sha256": "28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541",
+    "size": 185130
+  },
+  {
+    "file": "comgr.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/c/comgr/comgr_3.0.0.70201-81~24.04_amd64.deb",
+    "sha256": "7aec222a4cfdaeafd8689ad9739688f74d1d7a1227d7f6db3237736f3fa2fec2",
+    "size": 58023518
+  },
+  {
+    "file": "hip-runtime-amd.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/h/hip-runtime-amd/hip-runtime-amd_7.2.53211.70201-81~24.04_amd64.deb",
+    "sha256": "1a1be2e7d8e5658922084533216c6a079138f5ca5af3247181db617bff2a5e0d",
+    "size": 13373716
+  },
+  {
+    "file": "hsa-rocr.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/h/hsa-rocr/hsa-rocr_1.18.0.70201-81~24.04_amd64.deb",
+    "sha256": "680cf1dec896732a7a3324eb5650ec9ffdca95f152bbb891dea7799206a9adc5",
+    "size": 1661244
+  },
+  {
+    "file": "rocprofiler-register.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/r/rocprofiler-register/rocprofiler-register_0.6.0.70201-81~24.04_amd64.deb",
+    "sha256": "027f3ba3fff5f226cb9e4ec8b9fe4d5c2bc5b55db6ad292efc2d77cbcaad8d81",
+    "size": 242888
+  },
+  {
+    "file": "rocm-core.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/r/rocm-core/rocm-core_7.2.1.70201-81~24.04_amd64.deb",
+    "sha256": "a298fc25c8256d7efe0f6ed91e3eb31898c19562304b129ed80f4dac3b1844f6",
+    "size": 32688
+  }
+]

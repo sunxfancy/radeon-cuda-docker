@@ -1,0 +1,95 @@
+<<< and format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0xc0, !PT
+>>>
+and.b32 %tmp, %r1, %r2;
+mov.b32 %r0, %tmp;
+
+<<< or format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0xfc, !PT
+>>>
+or.b32 %tmp, %r1, %r2;
+mov.b32 %r0, %tmp;
+
+<<< xor format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0x3c, !PT
+>>>
+xor.b32 %tmp, %r1, %r2;
+mov.b32 %r0, %tmp;
+
+<<< not_b format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0x33, !PT
+>>>
+not.b32 %tmp, %r2;
+mov.b32 %r0, %tmp;
+
+<<< clear format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0x00, !PT
+>>>
+mov.b32 %tmp, 0;
+mov.b32 %r0, %tmp;
+
+<<< majority format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0xe8, !PT
+>>>
+mov.b32 %tmp, 0;
+mov.b32 %carry, 0xffffffff;
+not.b32 %nt, %r1;
+and.b32 %carry, %carry, %nt;
+and.b32 %carry, %carry, %r2;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+and.b32 %carry, %carry, %r1;
+not.b32 %nt, %r2;
+and.b32 %carry, %carry, %nt;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+and.b32 %carry, %carry, %r1;
+and.b32 %carry, %carry, %r2;
+not.b32 %nt, %r3;
+and.b32 %carry, %carry, %nt;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+and.b32 %carry, %carry, %r1;
+and.b32 %carry, %carry, %r2;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %r0, %tmp;
+
+<<< mux format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, R1, R2, R3, 0xca, !PT
+>>>
+mov.b32 %tmp, 0;
+mov.b32 %carry, 0xffffffff;
+not.b32 %nt, %r1;
+and.b32 %carry, %carry, %nt;
+not.b32 %nt, %r2;
+and.b32 %carry, %carry, %nt;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+not.b32 %nt, %r1;
+and.b32 %carry, %carry, %nt;
+and.b32 %carry, %carry, %r2;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+and.b32 %carry, %carry, %r1;
+and.b32 %carry, %carry, %r2;
+not.b32 %nt, %r3;
+and.b32 %carry, %carry, %nt;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %carry, 0xffffffff;
+and.b32 %carry, %carry, %r1;
+and.b32 %carry, %carry, %r2;
+and.b32 %carry, %carry, %r3;
+or.b32 %tmp, %tmp, %carry;
+mov.b32 %r0, %tmp;
+
+<<< inverted_operand format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LOP3.LUT R0, ~R1, R2, RZ, 0xc0, !PT
+>>>
+not.b32 %t1, %r1;
+and.b32 %tmp, %t1, %r2;
+mov.b32 %r0, %tmp;

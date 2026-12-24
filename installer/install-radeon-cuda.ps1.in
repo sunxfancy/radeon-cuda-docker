@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MPL-2.0
+#requires -Version 7.0
+# Release packaging replaces the version and checksum below.
+[CmdletBinding()]
+param([switch]$Check, [switch]$Unregister, [string]$PackagePath)
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows) { throw 'Use the Linux installer on Linux.' }
+if ($Check -and $Unregister) { throw 'Choose one mode.' }
+$version = '@VERSION@'
+$sha = '@SHA256@'
+if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
+$cpu = wsl.exe -d docker-desktop -e uname -m
+if ($LASTEXITCODE -or $cpu -ne 'x86_64') { throw 'Start x86-64 Docker Desktop with WSL2. ARM64 requires the external kit.' }
+$name = "radeon-cuda-docker-$version-wsl2-x86_64-online"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("rcd-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+    $zip = Join-Path $tmp "$name.zip"
+    if ($PackagePath) {
+        Copy-Item -LiteralPath $PackagePath -Destination $zip
+    } else {
+        $url = "https://github.com/sunxfancy/radeon-cuda-docker/releases/download/v$version/$name.zip"
+        Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3
+    }
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) { throw 'ZIP SHA256 mismatch' }
+    Write-Host "Verified $name.zip"
+    Expand-Archive -LiteralPath $zip -DestinationPath $tmp
+    $options = @{}
+    if ($Check) { $options.Check = $true }
+    if ($Unregister) { $options.Unregister = $true }
+    & "$tmp/$name/installer/install-radeon-cuda.ps1" @options
+} finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force
+}

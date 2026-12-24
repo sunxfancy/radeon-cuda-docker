@@ -1,0 +1,110 @@
+{
+  "pairs": {
+    "cuEventRecord": [
+      "cuEventRecord",
+      7000,
+      12081
+    ],
+    "cuEventRecordWithFlags": [
+      "cuEventRecordWithFlags",
+      11010,
+      12081
+    ],
+    "cuGraphLaunch": [
+      "cuGraphLaunch",
+      10000,
+      12081
+    ],
+    "cuLaunchKernel": [
+      "cuLaunchKernel",
+      7000,
+      12081
+    ],
+    "cuLaunchKernelEx": [
+      "cuLaunchKernelEx",
+      11060,
+      12081
+    ],
+    "cuMemcpyAsync": [
+      "cuMemcpyAsync",
+      7000,
+      12081
+    ],
+    "cuMemcpyDtoDAsync_v2": [
+      "cuMemcpyDtoDAsync",
+      7000,
+      12081
+    ],
+    "cuMemcpyDtoHAsync_v2": [
+      "cuMemcpyDtoHAsync",
+      7000,
+      12081
+    ],
+    "cuMemcpyHtoDAsync_v2": [
+      "cuMemcpyHtoDAsync",
+      7000,
+      12081
+    ],
+    "cuMemsetD16Async": [
+      "cuMemsetD16Async",
+      7000,
+      12081
+    ],
+    "cuMemsetD2D32Async": [
+      "cuMemsetD2D32Async",
+      7000,
+      12081
+    ],
+    "cuMemsetD32Async": [
+      "cuMemsetD32Async",
+      7000,
+      12081
+    ],
+    "cuMemsetD8Async": [
+      "cuMemsetD8Async",
+      7000,
+      12081
+    ],
+    "cuStreamBeginCapture_v2": [
+      "cuStreamBeginCapture",
+      10010,
+      12081
+    ],
+    "cuStreamEndCapture": [
+      "cuStreamEndCapture",
+      10000,
+      12081
+    ],
+    "cuStreamGetCaptureInfo_v2": [
+      "cuStreamGetCaptureInfo",
+      11030,
+      12030
+    ],
+    "cuStreamGetCaptureInfo_v3": [
+      "cuStreamGetCaptureInfo",
+      12030,
+      12081
+    ],
+    "cuStreamIsCapturing": [
+      "cuStreamIsCapturing",
+      10000,
+      12081
+    ],
+    "cuStreamQuery": [
+      "cuStreamQuery",
+      7000,
+      12081
+    ],
+    "cuStreamSynchronize": [
+      "cuStreamSynchronize",
+      7000,
+      12081
+    ],
+    "cuStreamWaitEvent": [
+      "cuStreamWaitEvent",
+      7000,
+      12081
+    ]
+  },
+  "revision": "ddfd719effbe3d42e1f64347856df7a89466289d"
+}

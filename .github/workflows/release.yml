@@ -1,0 +1,61 @@
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang g++-aarch64-linux-gnu jq
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - run: |
+          python3 tools/check_repo.py
+          python3 installer/test-native.py
+          bash tools/build.sh --test --package --arch all
+          python3 tools/verify_packages.py
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            python3 tools/release.py "$GITHUB_REF_NAME"
+          else
+            python3 tools/release.py
+          fi
+          bash -n dist/install-radeon-cuda.sh
+          pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw dist/install-radeon-cuda.ps1))'
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "radeon-cuda-docker $GITHUB_REF_NAME" --draft \
+            --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 or .sh for native Linux on x86-64. ARM64 kits require external dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
+            SHA256SUMS install-radeon-cuda.* *.zip *.tar.gz
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

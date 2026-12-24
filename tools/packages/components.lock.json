@@ -1,0 +1,80 @@
+[
+  {
+    "group": "bin",
+    "url": "https://files.pythonhosted.org/packages/e7/48/679d1a8200cbf23d31c33c4b76c0247aed2de3c0fa54525d095b4bcb830d/nvidia_cuda_cuobjdump-13.5.76-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+    "sha256": "192bc5e073d6cf5cb9d56a93802b00824bae5900cebcc43060a1416c3da7647a",
+    "file": "nvidia-cuda-cuobjdump.whl"
+  },
+  {
+    "group": "bin",
+    "url": "https://files.pythonhosted.org/packages/25/48/b54a06168a2190572a312bfe4ce443687773eb61367ced31e064953dd2f7/nvidia_cuda_nvcc_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+    "sha256": "5d6a0d32fdc7ea39917c20065614ae93add6f577d840233237ff08e9a38f58f0",
+    "file": "nvidia-cuda-nvcc-cu12.whl"
+  },
+  {
+    "group": "bin",
+    "url": "https://files.pythonhosted.org/packages/4d/c9/be4e507b707d9d8f6895d000fd807de5718d683916e178139e5a84f55522/nvidia_cuda_nvdisasm-13.5.76-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+    "sha256": "f6e22737afa228b6db22cb91d3208c16b9abaf24c1b099d28ef49110722a65e8",
+    "file": "nvidia-cuda-nvdisasm.whl"
+  },
+  {
+    "group": "headers",
+    "url": "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    "sha256": "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
+    "file": "nvidia-cuda-runtime-cu12.whl"
+  },
+  {
+    "group": "headers",
+    "file": "cudnn.deb",
+    "url": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/libcudnn9-headers-cuda-12_9.10.0.56-1_amd64.deb",
+    "sha256": "66a5f36616e5622f5cb3b9d77a840a19ff5d348f9085658925147a10c7359d61"
+  },
+  {
+    "group": "headers",
+    "file": "hip-dev.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/h/hip-dev/hip-dev_7.2.53211.70201-81~24.04_amd64.deb",
+    "sha256": "5fb031d567f08f11a489a9c7dfbad401928d71828f41e2768fa24d3afe41892d"
+  },
+  {
+    "group": "blas",
+    "file": "roctracer.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/r/roctracer/roctracer_4.1.70201.70201-81~24.04_amd64.deb",
+    "sha256": "6f56da97a3b09abbe2677eeb6a9b9fbadbe480c9cc9a285445125e2372ab5c36"
+  },
+  {
+    "group": "blas",
+    "file": "rocblas.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/r/rocblas/rocblas_5.2.0.70201-81~24.04_amd64.deb",
+    "sha256": "ddbbe57ea95101038bede7de0eb9bdb57012bcea105bf5353217d7e01145573c"
+  },
+  {
+    "group": "blas",
+    "file": "hipblaslt.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/h/hipblaslt/hipblaslt_1.2.2.70201-81~24.04_amd64.deb",
+    "sha256": "0d3d18b0e520e1021c8bb303ee4447608f49ab291d327872bef242ab87279b6b"
+  },
+  {
+    "group": "dnn",
+    "file": "rocrand.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/r/rocrand/rocrand_4.2.0.70201-81~24.04_amd64.deb",
+    "sha256": "e818b30ca3e6b6518810b904910fa7fbb8d15d55bd2d88a2d597287d9f554f39"
+  },
+  {
+    "group": "dnn",
+    "file": "miopen-hip.deb",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.1/pool/main/m/miopen-hip/miopen-hip_3.5.1.70201-81~24.04_amd64.deb",
+    "sha256": "b0b23199dc24f3a51fa09b1ccf647609ce636bace89afa206f6143bd4b69baa5"
+  },
+  {
+    "group": "aot",
+    "file": "aotriton-manylinux_2_28_x86_64-rocm7.2-shared.tar.gz",
+    "url": "https://github.com/ROCm/aotriton/releases/download/0.15b/aotriton-0.15b-manylinux_2_28_x86_64-rocm7.2-shared.tar.gz",
+    "sha256": "6b70339be879ca7ba03c145f54ec213503ea97b955df3c96755e7f0b3235b6c3"
+  },
+  {
+    "group": "images",
+    "file": "aotriton-images-amd-gfx120x.tar.gz",
+    "url": "https://github.com/ROCm/aotriton/releases/download/0.15b/aotriton-0.15b-images-amd-gfx120x.tar.gz",
+    "sha256": "4605621b2422e4a3b28b3357d70e60c55ca57de6179df0a9788ef0b487eda64b"
+  }
+]

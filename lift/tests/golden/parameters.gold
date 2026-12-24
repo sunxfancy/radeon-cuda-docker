@@ -1,0 +1,85 @@
+<<< first format=sass arch=sm80 kernel=probe args=4 shared=0 expect=body
+LDC R2, c[0x0][0x160]
+>>>
+ld.param.u32 %t1, [arg0+0];
+mov.b32 %r2, %t1;
+
+<<< high_word format=sass arch=sm80 kernel=probe args=8 shared=0 expect=body
+LDC R2, c[0x0][0x164]
+>>>
+ld.param.u32 %t1, [arg0+4];
+mov.b32 %r2, %t1;
+
+<<< aligned_pair format=sass arch=sm80 kernel=probe args=4,8 shared=0 expect=body
+LDC.64 R0, c[0x0][0x168]
+>>>
+ld.param.u64 %wide, [arg1+0];
+mov.b64 {%r0, %r1}, %wide;
+
+<<< byte format=sass arch=sm80 kernel=probe args=4,1 shared=0 expect=body
+LDC.U8 R0, c[0x0][0x164]
+>>>
+ld.param.u8 %t1, [arg1+0];
+mov.b32 %r0, %t1;
+
+<<< tail format=sass arch=sm80 kernel=probe args=24 shared=0 expect=body
+LDC R4, c[0x0][0x174]
+>>>
+ld.param.u32 %t1, [arg0+20];
+mov.b32 %r4, %t1;
+
+<<< last_byte format=sass arch=sm80 kernel=probe args=4096 shared=0 expect=body
+LDC.U8 R0, c[0x0][0x115f]
+>>>
+ld.param.u8 %t1, [arg0+4095];
+mov.b32 %r0, %t1;
+
+<<< ntid_x format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0x0]
+>>>
+mov.u32 %t1, %ntid.x;
+mov.b32 %r0, %t1;
+
+<<< ntid_y format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0x4]
+>>>
+mov.u32 %t1, %ntid.y;
+mov.b32 %r0, %t1;
+
+<<< ntid_z format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0x8]
+>>>
+mov.u32 %t1, %ntid.z;
+mov.b32 %r0, %t1;
+
+<<< nctaid_x format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0xc]
+>>>
+mov.u32 %t1, %nctaid.x;
+mov.b32 %r0, %t1;
+
+<<< nctaid_y format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0x10]
+>>>
+mov.u32 %t1, %nctaid.y;
+mov.b32 %r0, %t1;
+
+<<< nctaid_z format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+LDC R0, c[0x0][0x14]
+>>>
+mov.u32 %t1, %nctaid.z;
+mov.b32 %r0, %t1;
+
+<<< narrow_s8 format=sass arch=sm80 kernel=probe args=1 shared=0 expect=body
+LDC.S8 R0, c[0x0][0x160]
+>>>
+ld.param.s8 %t1, [arg0+0];
+mov.b32 %r0, %t1;
+
+<<< adjacent_pair format=sass arch=sm80 kernel=probe args=4,4 shared=0 expect=body
+LDC.64 R0, c[0x0][0x160]
+>>>
+ld.param.u32 %t1, [arg0+0];
+ld.param.u32 %t2, [arg1+0];
+mov.b64 %wide, {%t1, %t2};
+mov.b64 {%r0, %r1}, %wide;

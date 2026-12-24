@@ -1,0 +1,78 @@
+<<< signed format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+I2F R0, R2
+>>>
+cvt.rn.f32.s32 %r0, %r2;
+
+<<< unsigned format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+I2F.U32 R0, R2
+>>>
+cvt.rn.f32.u32 %r0, %r2;
+
+<<< up format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+I2F.U32.RP R0, R2
+>>>
+cvt.rp.f32.u32 %r0, %r2;
+
+<<< wide_signed format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+I2F.S64 R0, R2
+>>>
+mov.b64 %wide, {%r2, %r3};
+cvt.rn.f32.s64 %r0, %wide;
+
+<<< wide_unsigned format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+I2F.U64 R0, R2
+>>>
+mov.b64 %wide, {%r2, %r3};
+cvt.rn.f32.u64 %r0, %wide;
+
+<<< trunc format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I.TRUNC R0, R2
+>>>
+cvt.rzi.s32.f32 %r0, %r2;
+
+<<< unsigned_trunc format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I.U32.TRUNC R0, R2
+>>>
+cvt.rzi.u32.f32 %r0, %r2;
+
+<<< nearest format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I R0, R2
+>>>
+cvt.rni.s32.f32 %r0, %r2;
+
+<<< flush format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I.FTZ.TRUNC R0, R2
+>>>
+cvt.rzi.ftz.s32.f32 %r0, %r2;
+
+<<< wide_trunc format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2I.S64.TRUNC R0, R2
+>>>
+cvt.rzi.s64.f32 %wide, %r2;
+mov.b64 {%r0, %r1}, %wide;
+
+<<< double format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2F.F64.F32 R0, R2
+>>>
+cvt.f64.f32 %wide, %r2;
+mov.b64 {%r0, %r1}, %wide;
+
+<<< single format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2F.F32.F64 R0, R2
+>>>
+mov.b64 %wide, {%r2, %r3};
+cvt.rn.f32.f64 %r0, %wide;
+
+<<< pack_f16 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2FP.F16.PACK_AB R0, R1, R2
+>>>
+cvt.rn.f16.f32 %ha, %r1;
+cvt.rn.f16.f32 %hb, %r2;
+mov.b32 %r0, {%hb, %ha};
+
+<<< pack_bf16 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2FP.BF16.PACK_AB R0, R1, R2
+>>>
+cvt.rn.bf16.f32 %ha, %r1;
+cvt.rn.bf16.f32 %hb, %r2;
+mov.b32 %r0, {%hb, %ha};

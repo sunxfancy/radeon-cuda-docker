@@ -1,0 +1,14 @@
+<<< unknown format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+UNSUPPORTED R0
+>>>
+error: 0x0: UNSUPPORTED R0 (unsupported NSUPPORTED)
+
+<<< indirect format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+CALL.ABS.NOINC 0x0
+>>>
+error: 0x0: CALL.ABS.NOINC 0x0 (unsupported CALL.ABS.NOINC)
+
+<<< bad_math format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+MUFU.UNSUPPORTED R0, R1
+>>>
+error: 0x0: MUFU.UNSUPPORTED R0, R1 (MUFU)

@@ -1,0 +1,470 @@
+<<< tid format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+mov.u32 %v, %i;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+integer.gold/tid text=exact
+
+<<< vector format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+add.u32 %v, %a, %b;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+integer.gold/vector text=exact
+
+<<< float format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+cvt.rn.f32.u32 %f, %a;
+fma.rn.f32 %g, %f, 0f40000000, 0f3f800000;
+mov.b32 %v, %g;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+floating.gold/float text=exact
+
+<<< branch format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+setp.lt.u32 %p, %a, 128;
+@%p bra SMALL;
+mul.lo.u32 %v, %a, %b;
+bra DONE;
+SMALL: sub.u32 %v, %b, %a;
+DONE:
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+control.gold/branch text=numeric
+
+<<< loop format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+mov.u32 %v, 0;
+and.b32 %j, %a, 7;
+LOOP: add.u32 %v, %v, %b;
+sub.s32 %j, %j, 1;
+setp.ge.s32 %p, %j, 0;
+@%p bra LOOP;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+control.gold/loop text=numeric
+
+<<< shared format=ptx arch=sm80 kernel=store_tid args=8 shared=1024
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+.shared .align 4 .b8 buf[1024];
+shl.b32 %j, %i, 2;
+mov.u32 %col, buf;
+add.u32 %j, %j, %col;
+st.shared.u32 [%j], %a;
+bar.sync 0;
+xor.b32 %j, %j, 4;
+ld.shared.u32 %v, [%j];
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+memory.gold/shared text=exact
+
+<<< matmul format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+and.b32 %col, %i, 15;
+and.b32 %row, %i, 240;
+mov.u32 %v, 0;
+mov.u32 %j, 0;
+DOT: add.u32 %a, %row, %j;
+mad.lo.u32 %b, %j, 16, %col;
+mad.wide.u32 %u, %a, 4, %ptr;
+mad.wide.u32 %w, %b, 4, %ptr;
+ld.global.u32 %a, [%u+1024];
+ld.global.u32 %b, [%w+2048];
+mad.lo.u32 %v, %a, %b, %v;
+add.u32 %j, %j, 1;
+setp.lt.u32 %p, %j, 16;
+@%p bra DOT;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+memory.gold/matmul text=numeric
+
+<<< ftz format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+cvt.rn.f32.u32 %f, %a;
+add.ftz.f32 %g, %f, 0f3f000000;
+mov.b32 %v, %g;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+floating.gold/ftz text=exact
+
+<<< half format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+.reg .b16 %h;
+cvt.rn.f32.u32 %f, %a;
+cvt.rn.f16.f32 %h, %f;
+cvt.f32.f16 %g, %h;
+mov.b32 %v, %g;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+floating.gold/half text=exact
+
+<<< bf16 format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+.reg .b16 %h;
+cvt.rn.f32.u32 %f, %a;
+neg.f32 %g, %f;
+cvt.rn.bf16.f32 %h, %g;
+cvt.u32.u16 %v, %h;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+floating.gold/bf16 text=numeric
+
+<<< bit_not format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+not.b32 %v, %a;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+integer.gold/bit_not text=exact
+
+<<< select format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+setp.ge.u32 %p, %a, 128;
+selp.u32 %v, %a, %b, %p;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+control.gold/select text=numeric
+
+<<< boolean format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+or.b32 %v, %a, %b;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+integer.gold/boolean text=exact
+
+<<< shift format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+shl.b32 %v, %a, 3;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+integer.gold/shift text=exact
+
+<<< multi format=ptx arch=sm80 kernel=store_tid args=8,8,8,4 shared=0
+// SPDX-License-Identifier: MPL-2.0
+// Exercise parameter layout and early return in a single SM80 kernel.
+// Most tiny lift fixtures use a single pointer. This one takes three
+// independent pointers and a 32-bit length. Reading the wrong parameter
+// offset can produce valid PTX yet corrupt the result or access a bad address.
+// Thread i writes a[i] + b[i] only for i < size. The test launches 256
+// threads with size 193. Elements 193..255 must retain the sentinel.
+// The CPU round trip and both differential tools share this input.
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr,.param .u64 a,.param .u64 b,.param .u32 size)
+{
+.reg .b32 %r<6>;
+.reg .b64 %p<6>;
+.reg .pred %q;
+mov.u32 %r0, %tid.x;
+ld.param.u32 %r1,[size];
+setp.ge.u32 %q,%r0,%r1;
+@%q ret;
+ld.param.u64 %p0,[out_ptr];
+ld.param.u64 %p1,[a];
+ld.param.u64 %p2,[b];
+mad.wide.u32 %p3,%r0,4,%p0;
+mad.wide.u32 %p4,%r0,4,%p1;
+mad.wide.u32 %p5,%r0,4,%p2;
+ld.global.u32 %r2,[%p4];
+ld.global.u32 %r3,[%p5];
+add.u32 %r4,%r2,%r3;
+st.global.u32 [%p3],%r4;
+ret;
+}
+>>>
+memory.gold/multi text=numeric
+
+<<< embedding format=ptx arch=sm80 kernel=store_tid args=8 shared=0
+// SPDX-License-Identifier: MPL-2.0
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry store_tid(.param .u64 out_ptr)
+{
+.reg .b32 %r,%i,%a,%b,%v,%j,%row,%col;
+.reg .f32 %f,%g;
+.reg .pred %p;
+.reg .b64 %u,%w;
+.reg .b64 %ptr, %addr;
+ld.param.u64 %ptr, [out_ptr];
+mov.u32 %r, %tid.x;
+mad.wide.u32 %addr, %r, 4, %ptr;
+
+mov.u32 %i, %r;
+ld.global.u32 %a, [%addr+1024];
+ld.global.u32 %b, [%addr+2048];
+mov.b32 %f, %a;
+fma.rn.f32 %g, %f, 0f40000000, 0f3f800000;
+mov.b32 %v, %g;
+st.global.u32 [%addr], %v;
+ret;
+}
+>>>
+embedding.gold/embedding text=exact

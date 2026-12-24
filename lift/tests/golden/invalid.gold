@@ -1,0 +1,69 @@
+<<< register_overflow format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+MOV R255, R1
+>>>
+error: 0x0: MOV R255, R1 (register range)
+
+<<< predicate_overflow format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+SEL R0, R1, R2, P7
+>>>
+error: 0x0: SEL R0, R1, R2, P7 (register range)
+
+<<< special_register format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+S2R R0, SR_UNKNOWN
+>>>
+error: 0x0: S2R R0, SR_UNKNOWN (special register)
+
+<<< pair_overflow format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+LDG.E.64 R254, [R2.64]
+>>>
+error: 0x0: LDG.E.64 R254, [R2.64] (register range)
+
+<<< missing_operand format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+IMAD R0, R1
+>>>
+error: 0x0: IMAD R0, R1 (operand 2)
+
+<<< missing_smem format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+LDS R0, [R2]
+>>>
+error: missing shared storage
+
+<<< outside_arg format=sass arch=sm80 kernel=probe args=4 shared=0 expect=error
+LDC R0, c[0x0][0x164]
+>>>
+error: 0x0: LDC R0, c[0x0][0x164] (argument 4 width 4 [(0, 4)])
+
+<<< padding format=sass arch=sm80 kernel=probe args=4,8 shared=0 expect=error
+LDC R0, c[0x0][0x164]
+>>>
+error: 0x0: LDC R0, c[0x0][0x164] (argument 4 width 4 [(0, 4), (8, 8)])
+
+<<< unknown_system format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+LDC R0, c[0x0][0x94]
+>>>
+error: 0x0: LDC R0, c[0x0][0x94] (system constant 148)
+
+<<< missing_table format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+LDC.64 R0, c[0x4][0x70]
+>>>
+error: 0x0: LDC.64 R0, c[0x4][0x70] (unsupported constant bank)
+
+<<< word_overrun format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
+LDC R0, c[0x0][0x160]
+>>>
+error: 0x0: LDC R0, c[0x0][0x160] (argument 0 width 4 [(0, 2)])
+
+<<< unsupported_u16 format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
+LDC.U16 R0, c[0x0][0x160]
+>>>
+error: 0x0: LDC.U16 R0, c[0x0][0x160] (LDC type)
+
+<<< unsupported_s16 format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
+LDC.S16 R0, c[0x0][0x160]
+>>>
+error: 0x0: LDC.S16 R0, c[0x0][0x160] (LDC type)
+
+<<< unsupported_tensor format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+HMMA.16816.F32 R0, R2, R4, R6
+>>>
+error: 0x0: HMMA.16816.F32 R0, R2, R4, R6 (unsupported HMMA.16816.F32)

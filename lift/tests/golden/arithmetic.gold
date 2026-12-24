@@ -1,0 +1,98 @@
+<<< three_sources format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3 R0, R1, R2, R3
+>>>
+add.u32 %tmp, %r1, %r2;
+add.u32 %r0, %tmp, %r3;
+
+<<< immediate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3 R3, R3, -0x1, RZ
+>>>
+add.u32 %tmp, %r3, 4294967295;
+add.u32 %r3, %tmp, 0;
+
+<<< negate format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3 R0, R1, -R2, RZ
+>>>
+neg.s32 %t1, %r2;
+add.u32 %tmp, %r1, %t1;
+add.u32 %r0, %tmp, 0;
+
+<<< carry_out format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3 R0, P0, R1, R2, RZ
+>>>
+add.u32 %tmp, %r1, %r2;
+setp.lt.u32 %p0, %tmp, %r1;
+add.u32 %r0, %tmp, 0;
+
+<<< carry_in format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3.X R0, R1, R2, RZ, P0, !PT
+>>>
+add.u32 %tmp, %r1, %r2;
+selp.u32 %carry, 1, 0, %p0;
+add.u32 %tmp, %tmp, %carry;
+add.u32 %r0, %tmp, 0;
+
+<<< carry_chain format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IADD3 R0, P0, R2, R4, RZ
+IADD3.X R1, R3, R5, RZ, P0, !PT
+>>>
+add.u32 %tmp, %r2, %r4;
+setp.lt.u32 %p0, %tmp, %r2;
+add.u32 %r0, %tmp, 0;
+add.u32 %tmp, %r3, %r5;
+selp.u32 %carry, 1, 0, %p0;
+add.u32 %tmp, %tmp, %carry;
+add.u32 %r1, %tmp, 0;
+
+<<< mad format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMAD R0, R1, R2, R3
+>>>
+mad.lo.u32 %r0, %r1, %r2, %r3;
+
+<<< mad_wide format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMAD.WIDE.U32 R0, R2, 0x4, R4
+>>>
+mov.b64 %wide, {%r4, %r5};
+mad.wide.u32 %wide, %r2, 4, %wide;
+mov.b64 {%r0, %r1}, %wide;
+
+<<< mad_signed format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMAD.WIDE R0, R2, R3, R4
+>>>
+mov.b64 %wide, {%r4, %r5};
+mad.wide.s32 %wide, %r2, %r3, %wide;
+mov.b64 {%r0, %r1}, %wide;
+
+<<< mad_hi format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMAD.HI.U32 R0, R2, R3, RZ
+>>>
+mov.u64 %wide, 0;
+mad.wide.u32 %wide, %r2, %r3, %wide;
+mov.b64 {%tmp, %r0}, %wide;
+
+<<< mad_x format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMAD.X R0, R1, R2, R3, P0
+>>>
+selp.u32 %tmp, 1, 0, %p0;
+add.u32 %tmp, %tmp, %r3;
+mad.lo.u32 %r0, %r1, %r2, %tmp;
+
+<<< min format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMNMX R0, R1, R2, PT
+>>>
+min.s32 %tmp, %r1, %r2;
+max.s32 %carry, %r1, %r2;
+selp.b32 %r0, %tmp, %carry, %yes;
+
+<<< minmax format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+IMNMX.U32 R0, R1, R2, P1
+>>>
+min.u32 %tmp, %r1, %r2;
+max.u32 %carry, %r1, %r2;
+selp.b32 %r0, %tmp, %carry, %p1;
+
+<<< uniform_add format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+UIADD3 UR4, UR2, UR3, URZ
+>>>
+add.u32 %tmp, %u2, %u3;
+add.u32 %u4, %tmp, 0;

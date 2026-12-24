@@ -1,0 +1,95 @@
+<<< left_0x0 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32 R0, R1, 0x0, RZ
+>>>
+shl.b32 %r0, %r1, 0;
+
+<<< left_0x1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32 R0, R1, 0x1, RZ
+>>>
+shl.b32 %r0, %r1, 1;
+
+<<< left_0x1f format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32 R0, R1, 0x1f, RZ
+>>>
+shl.b32 %r0, %r1, 31;
+
+<<< left_0x20 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32 R0, R1, 0x20, RZ
+>>>
+shl.b32 %r0, %r1, 32;
+
+<<< left_R3 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32 R0, R1, R3, RZ
+>>>
+shl.b32 %r0, %r1, %r3;
+
+<<< unsigned_0x0 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U32.HI R0, RZ, 0x0, R1
+>>>
+shr.u32 %r0, %r1, 0;
+
+<<< unsigned_0x1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U32.HI R0, RZ, 0x1, R1
+>>>
+shr.u32 %r0, %r1, 1;
+
+<<< unsigned_0x1f format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U32.HI R0, RZ, 0x1f, R1
+>>>
+shr.u32 %r0, %r1, 31;
+
+<<< unsigned_0x20 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U32.HI R0, RZ, 0x20, R1
+>>>
+shr.u32 %r0, %r1, 32;
+
+<<< unsigned_R3 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U32.HI R0, RZ, R3, R1
+>>>
+shr.u32 %r0, %r1, %r3;
+
+<<< signed_0x0 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.S32.HI R0, RZ, 0x0, R1
+>>>
+shr.s32 %r0, %r1, 0;
+
+<<< signed_0x1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.S32.HI R0, RZ, 0x1, R1
+>>>
+shr.s32 %r0, %r1, 1;
+
+<<< signed_0x1f format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.S32.HI R0, RZ, 0x1f, R1
+>>>
+shr.s32 %r0, %r1, 31;
+
+<<< signed_0x20 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.S32.HI R0, RZ, 0x20, R1
+>>>
+shr.s32 %r0, %r1, 32;
+
+<<< signed_R3 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.S32.HI R0, RZ, R3, R1
+>>>
+shr.s32 %r0, %r1, %r3;
+
+<<< funnel_left format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U32.HI R0, R1, 0x10, R2
+>>>
+mov.b64 %wide, {%r1, %r2};
+shl.b64 %wide, %wide, 16;
+mov.b64 {%tmp, %r0}, %wide;
+
+<<< funnel_right format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.R.U64 R0, R1, 0x10, R2
+>>>
+mov.b64 %wide, {%r1, %r2};
+shr.u64 %wide, %wide, 16;
+cvt.u32.u64 %r0, %wide;
+
+<<< wide_left format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHF.L.U64.HI R0, R1, 0x10, R2
+>>>
+mov.b64 %wide, {%r1, %r2};
+shl.b64 %wide, %wide, 16;
+mov.b64 {%tmp, %r0}, %wide;

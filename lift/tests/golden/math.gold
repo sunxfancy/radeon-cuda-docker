@@ -1,0 +1,26 @@
+<<< multiply_add format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FFMA R0, R1, R2, R3
+>>>
+fma.rn.f32 %r0, %r1, %r2, %r3;
+
+<<< reciprocal format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MUFU.RCP R0, R1
+>>>
+rcp.approx.ftz.f32 %r0, %r1;
+
+<<< rsqrt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MUFU.RSQ R0, R1
+>>>
+rsqrt.approx.ftz.f32 %r0, %r1;
+
+<<< exp2 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MUFU.EX2 R0, R1
+>>>
+ex2.approx.ftz.f32 %r0, %r1;
+
+<<< chain format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+FADD R0, R1, R2
+FMUL R3, R0, R4
+>>>
+add.rn.f32 %r0, %r1, %r2;
+mul.rn.f32 %r3, %r0, %r4;

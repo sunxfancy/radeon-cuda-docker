@@ -1,0 +1,115 @@
+# Build and install Docker runtime packages
+
+[Architecture and execution flow](architecture.md) · [中文](packages.cn.md)
+
+Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `wsl -d docker-desktop -e uname -m` in PowerShell. Windows packages contain Linux binaries for WSL2.
+
+| Archive suffix | Target | Validation |
+| --- | --- | --- |
+| `linux-x86_64-online.tar.gz` | Native Linux | Package checks, no native GPU run |
+| `wsl2-x86_64-online.zip` | Windows + WSL2 | Installer preflight on R9700 |
+| `linux-arm64-external.tar.gz` | Native ARM64 Linux | Cross-built, external dependencies required |
+| `wsl2-arm64-external.zip` | Windows ARM64 + WSL2 | Cross-built, external dependencies required |
+
+## Install from GitHub Releases (x86-64)
+
+Review the downloaded script before running it. Each script pins its package checksum. Installation needs internet access for dependencies. ARM64 requires an external kit.
+
+**Windows / Docker Desktop (PowerShell 7)**
+
+```powershell
+Invoke-WebRequest https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.ps1 -OutFile ./install-radeon-cuda.ps1
+./install-radeon-cuda.ps1 -Check
+./install-radeon-cuda.ps1
+```
+
+**Linux (systemd)**
+
+```bash
+curl -fL https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.sh -o install-radeon-cuda.sh
+bash install-radeon-cuda.sh --check
+sudo bash install-radeon-cuda.sh
+```
+
+## Install an existing archive
+
+Verify the file against a trusted SHA256SUMS before extraction. Run `sha256sum -c SHA256SUMS --ignore-missing` in the download directory or compare `Get-FileHash -Algorithm SHA256 <archive>` in PowerShell. Confirm the selected archive passed. Extract it and enter the directory containing `package.json`. Running the same installer in a source checkout selects the development workflow.
+
+For x86-64 use Ubuntu 24.04 (native or WSL2) with Python 3.12+, dpkg, curl, libdrm-amdgpu1, libelf1t64, libnuma1 and libzstd1. Allow several GB for downloads and staging. Online packages fetch and verify pinned dependencies during installation. Preflight does not download them. The optional legacy torch-router is excluded.
+
+### Windows and Docker Desktop
+
+Use a local Windows drive, PowerShell 7, an Ubuntu WSL2 distribution named `Ubuntu`, working `/dev/dxg`, Linux containers and the local `desktop-linux` context. Leave `DOCKER_HOST` unset. The installer updates the live engine and the user's Docker daemon configuration.
+
+```powershell
+./installer/install-radeon-cuda.ps1 -Check
+./installer/install-radeon-cuda.ps1
+```
+
+### Native Linux
+
+Requires local rootful Docker Engine under systemd, jq, /usr/bin/runc, /dev/kfd and an AMD render node. Installation updates /etc/docker/daemon.json and reloads Docker. Only use trusted workloads.
+
+```bash
+bash installer/install-radeon-cuda.sh --check
+sudo bash installer/install-radeon-cuda.sh
+```
+
+## Verify and unregister
+
+Check that the output includes `radeon-cuda`. Then test a trusted, locally available CUDA PyTorch image with a matching CPU architecture. Replace IMAGE with its tag. The expected tensor sum is 6.
+
+```sh
+docker info --format '{{json .Runtimes}}'
+docker run --rm --runtime=radeon-cuda IMAGE python -c "import torch; print(torch.arange(4, device='cuda').sum().item())"
+```
+
+To remove registration, run `./installer/install-radeon-cuda.ps1 -Unregister` on Windows or `sudo bash installer/install-radeon-cuda.sh --uninstall` on Linux. Staged files and caches may remain.
+
+## Build from a source checkout
+
+On Ubuntu 24.04 x86-64, install stable Rust via rustup. Install both targets where Cargo runs. WSL falls back to cargo.exe when Linux Cargo is absent.
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential cmake clang python3 curl dpkg g++-aarch64-linux-gnu
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+bash tools/build.sh --arch all --package --test
+python3 tools/verify_packages.py
+```
+
+PowerShell 7 build command after setup
+
+```powershell
+./tools/build.ps1 -Arch all -Package -Test
+```
+
+Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects all four standard packages. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
+
+| Bash option | PowerShell | Effect |
+| --- | --- | --- |
+| `--arch arm64` | `-Arch arm64` | Build one CPU for Linux and WSL2. Also accepts x86_64. |
+| `--offline` | `-Offline` | Use populated Cargo and build/pack-cache caches during the build. Installation can still require downloads. |
+| `--bundle-deps --arch x86_64` | `-BundleDeps -Arch x86_64` | Include pinned vendor archives for private offline installation. System packages are still required. |
+| `--clean` | `-Clean` | Delete build/rcd while retaining the download cache. |
+
+The full offline installation has not been validated. Review vendor terms before redistributing dependencies.
+
+## Experimental ARM64 packages
+
+Both kits require a trusted ARM64 dependency tree under `deps/` beside `package.json`. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
+
+```text
+deps/
+├── rcd/
+│   ├── zluda/
+│   ├── opt/rocm-7.2.1/
+│   ├── deps/
+│   └── noble/                 # ld-linux-aarch64.so.1 + glibc
+├── blas/opt/rocm-7.2.1/
+├── dnn/opt/rocm-7.2.1/
+├── aot/lib/                   # AOTriton 0.15 + GPU images
+└── hook/bin/                  # ptxas, nvdisasm, cuobjdump
+```
+
+ARM64 GPU execution remains unverified on both platforms. WSL2 also requires ARM64 DXG support. If preflight reports an architecture mismatch, check the Docker engine CPU and the archive name before replacing any libraries.

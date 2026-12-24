@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+set -euo pipefail
+version='@VERSION@'
+sha='@SHA256@'
+[[ $sha =~ ^[a-f0-9]{64}$ ]] || { echo 'Download install-radeon-cuda.sh from GitHub Releases' >&2; exit 1; }
+if grep -qi microsoft /proc/sys/kernel/osrelease || [[ $(uname -sm) != 'Linux x86_64' ]]; then
+    echo 'Use PowerShell on Windows or the external kit on ARM64.' >&2
+    exit 1
+fi
+name="radeon-cuda-docker-$version-linux-x86_64-online"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+archive="$tmp/$name.tar.gz"
+if [[ ${1:-} == --package-path ]]; then
+    cp -- "$2" "$archive"
+    shift 2
+else
+    curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL \
+        "https://github.com/sunxfancy/radeon-cuda-docker/releases/download/v$version/$name.tar.gz" -o "$archive"
+fi
+printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+tar -xzf "$archive" -C "$tmp"
+bash "$tmp/$name/installer/install-radeon-cuda.sh" "$@"

@@ -1,0 +1,14 @@
+<<< population format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+POPC R2, R3
+>>>
+popc.b32 %r2, %r3;
+
+<<< reverse format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+BREV R0, R4
+>>>
+brev.b32 %r0, %r4;
+
+<<< permute format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+PRMT R0, R1, 0x1234, R2
+>>>
+prmt.b32 %r0, %r1, %r2, 4660;

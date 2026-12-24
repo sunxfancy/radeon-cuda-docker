@@ -1,0 +1,54 @@
+<<< idx_pt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.IDX PT, R0, R2, 0x1, 0x1f
+>>>
+shfl.sync.idx.b32 %r0, %r2, 1, 31, 0xffffffff;
+
+<<< idx_p1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.IDX P1, R0, R2, R3, 0x1f
+>>>
+shfl.sync.idx.b32 %r0|%p1, %r2, %r3, 31, 0xffffffff;
+
+<<< up_pt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.UP PT, R0, R2, 0x1, 0x0
+>>>
+shfl.sync.up.b32 %r0, %r2, 1, 0, 0xffffffff;
+
+<<< up_p1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.UP P1, R0, R2, R3, 0x0
+>>>
+shfl.sync.up.b32 %r0|%p1, %r2, %r3, 0, 0xffffffff;
+
+<<< down_pt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.DOWN PT, R0, R2, 0x1, 0x1f
+>>>
+shfl.sync.down.b32 %r0, %r2, 1, 31, 0xffffffff;
+
+<<< down_p1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.DOWN P1, R0, R2, R3, 0x1f
+>>>
+shfl.sync.down.b32 %r0|%p1, %r2, %r3, 31, 0xffffffff;
+
+<<< bfly_pt format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.BFLY PT, R0, R2, 0x1, 0x1f
+>>>
+shfl.sync.bfly.b32 %r0, %r2, 1, 31, 0xffffffff;
+
+<<< bfly_p1 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+SHFL.BFLY P1, R0, R2, R3, 0x1f
+>>>
+shfl.sync.bfly.b32 %r0|%p1, %r2, %r3, 31, 0xffffffff;
+
+<<< all format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+VOTE.ALL P0, P1
+>>>
+vote.sync.all.pred %p0, %p1, 0xffffffff;
+
+<<< any format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+VOTE.ANY P0, P1
+>>>
+vote.sync.any.pred %p0, %p1, 0xffffffff;
+
+<<< ballot format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+VOTE.ANY R2, PT, P1
+>>>
+vote.sync.ballot.b32 %r2, %p1, 0xffffffff;
