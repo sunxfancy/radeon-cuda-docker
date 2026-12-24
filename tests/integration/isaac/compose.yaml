@@ -1,5 +1,7 @@
 services:
   smoke:
+    # Manual GPU test: docker compose --profile isaac up --exit-code-from smoke
+    profiles: [isaac]
     image: nvcr.io/nvidia/isaac-sim:6.0.1
     platform: linux/amd64
     runtime: radeon-cuda
