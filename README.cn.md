@@ -1,77 +1,32 @@
-# radeon-cuda-docker
+<h1 align="center"><img src="docs/banner.svg" alt="radeon-cuda-docker" width="100%"></h1>
 
-**在 AMD GPU 上运行部分 CUDA 工作负载，无需重新构建 Linux 容器镜像。**
+**在 AMD 显卡上运行 CUDA Docker 镜像，无需重新构建镜像。**
 
-[失败实验与设计取舍](docs/lessons.cn.md) · [架构与运行流程](docs/architecture.cn.md) · [安装指南](docs/setup.cn.md) · [实测结果](docs/benchmarks.cn.md) · [技术参考](docs/reference.cn.md) · [贡献指南](CONTRIBUTING.cn.md) · [English](README.md)
+我们在 Radeon AI PRO R9700 上跑通了大语言模型生成与训练、Stable Diffusion 文生图，以及多个框架的图像分类模型。
 
-[Linux / WSL2 构建与打包（x86-64 和实验性 ARM64）](docs/packages.cn.md)
-
-启动器在容器启动时挂载 ZLUDA 和 ROCm 库。可选的 Hook 会拦截 CUDA 调用，并能从一部分 SM80 机器码中恢复 PTX。建议先跑通两个小型 GPU 测试程序，再下载框架镜像或模型权重。
-
-**目前是实验项目。** 测试最充分的环境是 Radeon AI PRO R9700，搭配 Windows、WSL2 和 Docker Desktop。可选的 [Rust OCI Runtime](runtime/README.cn.md) 支持在配置好的 Docker Desktop 上使用 `docker run --runtime=radeon-cuda`。CUDA 只实现了部分覆盖。请只运行可信的镜像和内核。启用二进制翻译前，请先阅读[安全说明](SECURITY.cn.md)。
-
-[Linux 与 Docker Desktop 安装说明](runtime/README.cn.md) · [PowerShell 安装脚本](installer/install-radeon-cuda.ps1) · [Linux / WSL2 安装脚本](installer/install-radeon-cuda.sh)
-
-## 从 GitHub Release 安装（x86-64）
-
-下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。首次安装需要联网下载依赖。ARM64 请使用外部依赖包。
-
-**Windows / Docker Desktop (PowerShell 7)**
-
-```powershell
-Invoke-WebRequest https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.ps1 -OutFile ./install-radeon-cuda.ps1
-./install-radeon-cuda.ps1 -Check
-./install-radeon-cuda.ps1
-```
-
-**Linux (systemd)**
+[English](README.md) · [下载安装](docs/packages.cn.md) · [快速开始](#快速开始) · [参与开发](#参与开发)
 
 ```bash
-curl -fL https://github.com/sunxfancy/radeon-cuda-docker/releases/latest/download/install-radeon-cuda.sh -o install-radeon-cuda.sh
-bash install-radeon-cuda.sh --check
-sudo bash install-radeon-cuda.sh
+docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; print(torch.cuda.get_device_name(0))"
 ```
 
-## 首次运行
+安装后运行上面的命令，可以在原版 PyTorch 镜像中看到 `AMD Radeon AI PRO R9700 [ZLUDA]`。设备名称随显卡而变。
 
-已注册 Runtime？直接[运行 PTX、CUBIN 和 Qwen 示例](examples/README.cn.md)。
+## 跑通过哪些应用？
 
-要使用 `docker run --runtime=radeon-cuda`，请先看[安装包指南](docs/packages.cn.md)。下文从源码仓库构建并运行探针，这些步骤不会注册 Docker Runtime。
+以下是 **Windows + WSL2 + Docker Desktop** 上的端到端实测。项目仍处于实验阶段，结果只适用于测试过的模型和配置。部分测试需要额外的依赖挂载或特定的启动参数。
 
-在 PowerShell 7 中进入仓库根目录，运行下面的命令。需要准备 Linux 容器环境、名为 `Ubuntu` 的 WSL2 发行版（装有 GCC、CMake、Clang 和[所列系统库](docs/setup.cn.md)）、Windows 版 Python 3.11+ 以及 `curl.exe`。
-
-```powershell
-./tests/integration/setup/setup-runtime.ps1
-```
-
-首次使用时，脚本会校验已锁定版本的运行时下载包，编译测试程序，并把文件部署到一个 Docker 卷中。之后再运行会复用这个卷。两种情况都会执行一项 CUDA 内存测试，以及一个写入 256 个线程 ID 的内核。
-
-```text
-cudart memory PASS
-devices=1 GPU=AMD Radeon AI PRO R9700 [ZLUDA]
-PASS 256/256 [0,1,...,255]
-```
-
-如需用同一镜像再次运行 PTX 测试程序，执行
-
-```powershell
-./tests/integration/run.ps1 nvidia/cuda:12.8.1-base-ubuntu24.04 /rcd/probe /rcd/store_tid.ptx
-```
-
-想运行模型，请看 [ResNet18 示例](docs/setup.cn.md#pytorch-resnet18)。在原生 Linux 上，请使用[独立的 Python 启动器](docs/setup.cn.md#原生-linux)，并自行提供本地兼容库。
-
-## 哪些已在真实硬件上运行过？
-
-| 工作负载 | 验证依据 | 适用范围 |
+| 应用 | 模型与框架 | 实际跑通的流程 |
 | --- | --- | --- |
-| CUDA Driver 和 Runtime | 内存往返测试，256 个输出全部正确 | 使用 `/dev/dxg` 的 WSL2 |
-| PyTorch 2.6 | ResNet18 的 logits 和双流测试 | 锁定版本的 CUDA 12.4 镜像和 Hook |
-| TensorFlow 2.18 | MobileNetV2 和 ResNet50 的概率输出 | 提取出的运行环境，挂载到载体镜像中 |
-| ONNX Runtime 1.21 | ResNet18，记录到 49 个 CUDA Provider 事件 | 关闭图优化 |
-| TensorRT 10.8 | MNIST 和完整的 ResNet18 | ResNet18 使用两个引擎，共享一块 GPU 缓冲区 |
-| Qwen2.5 0.5B | FP16 和 BF16 下的贪心生成、预填充和 SGD | [原生 cuDNN SDPA](docs/native-sdpa.cn.md)：实验性的 PyTorch 2.9.1 CUDA 13 默认调度与带缓存解码，或 2.6 的可选 C++ 路由 |
+| 大语言模型 | [Qwen2.5-0.5B-Instruct](docs/native-sdpa.cn.md) · PyTorch + Transformers | 原生 `model.generate()`、KV Cache 单 Token 解码、FP16/BF16 注意力前向与反向、短程 SGD 训练 |
+| 文生图 | [Stable Diffusion 1.5 / DreamShaper 8](docs/reference.cn.md#cudnn-后端图测试程序与-stable-diffusion)、[SDXL Base 1.0](tests/integration/pytorch/torch_sdxl.py) · Diffusers | 从提示词到成图，执行文本编码、UNet 去噪和 VAE 解码 |
+| 图像分类 | ResNet18、MobileNetV2、SqueezeNet 1.1 · PyTorch 2.6 / torchvision | 预训练模型推理，与 CPU 对比分类分数和首选类别 |
+| 图像分类 | MobileNetV2、EfficientNetB0、ResNet50 · TensorFlow 2.18 / Keras | 比对 1,000 个类别概率。使用挂载的 TensorFlow 运行环境 |
+| 跨框架推理 | ResNet18 · ONNX Runtime 1.21 | 关闭图优化和 CPU 回退，全部 49 个节点事件均使用 CUDA Execution Provider |
+| 推理引擎 | MNIST、ResNet18 · TensorRT 10.8 | MNIST 验证 10,000 张图像。ResNet18 拆成两个引擎，在 GPU 上传递中间结果 |
+| 手写数字识别与重建 | PyTorch MLP、Keras MLP / CNN / 自编码器 | 在 MNIST 测试集上运行分类或图像重建，与 CPU 结果对照 |
 
-以上结果只针对特定的输入和构建版本。与 CPU 的对比和已知的失败情况见[测量数据与限制](docs/benchmarks.cn.md)。
+[实测数据与测试条件](docs/benchmarks.cn.md) · [完整实验记录](docs/reference.cn.md) · [失败实验与设计取舍](docs/lessons.cn.md)
 
 ## 工作原理
 
@@ -88,18 +43,47 @@ flowchart TD
     G --> H[AMD GPU]
 ```
 
-对于只含 SASS 的输入，翻译器会检查恢复出的入口函数，并运行 `ptxas`。仅仅汇编通过，并不能证明数值正确。遇到不支持的指令时，加载可能会中止。详见[恢复与 ABI 说明](docs/reference.cn.md#离线恢复仅含-sass-的程序)。
+1. **启动容器。** Docker 调用 [Rust OCI Runtime](runtime/src/main.rs)。它向容器开放 AMD GPU 设备，只读挂载兼容库，设置动态库查找路径，然后交给 `runc` 启动应用。
+2. **处理 CUDA 调用。** 容器内的[原生 Hook](hook/README.md) 在动态库边界拦截调用，按功能转发给 ZLUDA、HIP 或对应的 AMD 数学库。比如匹配的 cuDNN 注意力图会交给 AOTriton 执行。
+3. **运行 GPU 内核。** 优先使用镜像自带的 PTX。若只有受支持的 SM80 机器码，[Rust 翻译器](lift/README.cn.md) 尝试从 SASS 恢复 PTX 并缓存结果，再由 ZLUDA 编译到 AMD GPU。
 
-## 无 GPU 开发
+CUDA API 和机器指令的覆盖仍有限。不同框架版本也可能选择不同的计算路径。详见[架构图与调用流程](docs/architecture.cn.md)。
 
-```shell
-python -m unittest discover -v
-python lift/tools/rcd.py --help
-cargo test --locked --manifest-path lift/Cargo.toml
+## 快速开始
+
+先按[安装指南](docs/packages.cn.md)注册 Runtime。推荐从 x86-64 Windows、WSL2 和 Docker Desktop 开始。原生 Linux 和 ARM64 的验证范围见安装指南。请只运行[可信镜像和内核](SECURITY.cn.md)。
+
+**第一个实验建议跑 PTX。** 在源码仓库根目录执行以下命令。宿主机需要 Python 3.11+，Linux 或 WSL Ubuntu 需要 `cc`。无需下载模型或安装 CUDA Toolkit。
+
+```bash
+python examples/run.py ptx
+python examples/run.py cubin
 ```
 
-[CI 工作流](.github/workflows/ci.yml)运行主机端测试和 Linux 构建检查。[GPU 集成测试](tests/integration/README.cn.md)在配置好的机器上单独运行。两者的分工见[贡献指南](CONTRIBUTING.cn.md)。
+两次都应看到 `PASS 256/256 [0,1,...,255]`。第一次直接加载 PTX，第二次运行同一个内核的纯 SASS 版本。如果只有第二次失败，可以从内核翻译路径开始排查。
 
-## 许可与治理
+**再跑一个完整模型。** 在 PowerShell 7 中准备 Qwen 权重和依赖，然后运行生成示例。
 
-项目原创文件采用 [MPL-2.0](LICENSE) 许可。[第三方声明](THIRD_PARTY.cn.md)须与对应组件一同保留。官方发布由[维护者](GOVERNANCE.cn.md)管理。本项目为独立项目，与 AMD、NVIDIA 和 Docker 均无隶属关系。
+```powershell
+./tests/integration/setup/setup-qwen.ps1
+python examples/run.py qwen
+```
+
+```text
+The capital of France is Paris.
+```
+
+[示例说明、下载大小和常见问题](examples/README.cn.md)
+
+## 参与开发
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 修复运行错误 | 按[故障定位流程](docs/architecture.cn.md#5-按阶段定位问题)找到第一个失败的调用，在 [GPU 集成测试](tests/integration/README.cn.md) 中添加最小复现 |
+| 支持新的 CUDA 函数 | 先查 [CUDA API 清单](docs/reference.cn.md#cuda-api-清单)，再读 [Hook 分派规则](hook/README.md#changing-dispatch)，核对直接调用和 `cuGetProcAddress` 两条路径 |
+| 支持新的 SASS 指令 | 从[翻译器测试](lift/README.cn.md)入手，为目标指令添加输入和预期结果 |
+| 改进 cuDNN 或 Flash Attention | 对照 [SDPA 调用记录](docs/native-sdpa.cn.md) 和[图匹配代码](hook/src/dnn/attention.cpp)，验证数值与实际后端 |
+
+没有 GPU 也可以运行 `python -m unittest discover -v`。提交前请阅读[贡献指南](CONTRIBUTING.cn.md)。
+
+[MPL-2.0](LICENSE) · [第三方声明](THIRD_PARTY.cn.md) · [项目治理](GOVERNANCE.cn.md) · 本项目独立开发，与 AMD、NVIDIA 和 Docker 均无隶属关系。

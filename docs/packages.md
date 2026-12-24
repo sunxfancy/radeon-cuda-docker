@@ -4,16 +4,19 @@
 
 Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `wsl -d docker-desktop -e uname -m` in PowerShell. Windows packages contain Linux binaries for WSL2.
 
-| Archive suffix | Target | Validation |
+| ZIP | Platforms | Dependencies |
 | --- | --- | --- |
-| `linux-x86_64-online.tar.gz` | Native Linux | Package checks, no native GPU run |
-| `wsl2-x86_64-online.zip` | Windows + WSL2 | Installer preflight on R9700 |
-| `linux-arm64-external.tar.gz` | Native ARM64 Linux | Cross-built, external dependencies required |
-| `wsl2-arm64-external.zip` | Windows ARM64 + WSL2 | Cross-built, external dependencies required |
+| `radeon-cuda-docker-<version>-x86_64.zip` | Linux and Windows WSL2 | Automatic download or local directory |
+| `radeon-cuda-docker-<version>-arm64.zip` | Linux and Windows WSL2 | Experimental, local ARM64 dependencies required |
+
+Both platforms use the same ZIP for a given CPU. Published v0.1.0 retains its four platform archives and older scripts. The following options apply to the new scripts and their matching ZIPs.
+
+- Check a local ZIP with `./install-radeon-cuda.ps1 -PackagePath ./package.zip -Check` or `bash install-radeon-cuda.sh --package-path ./package.zip --check`. The release scripts pin the version and digest. For manual extraction, run the scripts in the extracted installer directory.
+- Use `-DepsDir /opt/rcd-deps` or `--deps-dir /opt/rcd-deps` for a prepared tree as shown below. Windows expects an absolute path inside WSL Ubuntu. Without this option the installer checks for an adjacent deps/ tree before using bundled archives or pinned x86-64 downloads.
 
 ## Install from GitHub Releases (x86-64)
 
-Review the downloaded script before running it. Each script pins its package checksum. Installation needs internet access for dependencies. ARM64 requires an external kit.
+Review the downloaded script before running it. Each script pins its package checksum. Installation needs internet access for dependencies. ARM64 needs locally supplied dependencies.
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -84,7 +87,7 @@ PowerShell 7 build command after setup
 ./tools/build.ps1 -Arch all -Package -Test
 ```
 
-Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects all four standard packages. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
+Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects both standard ZIPs. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
 
 | Bash option | PowerShell | Effect |
 | --- | --- | --- |
@@ -95,9 +98,9 @@ Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The
 
 The full offline installation has not been validated. Review vendor terms before redistributing dependencies.
 
-## Experimental ARM64 packages
+## Local dependencies and experimental ARM64
 
-Both kits require a trusted ARM64 dependency tree under `deps/` beside `package.json`. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
+The ARM64 ZIP requires a trusted ARM64 dependency tree under `deps/` beside `package.json`. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
 
 ```text
 deps/
@@ -105,7 +108,7 @@ deps/
 │   ├── zluda/
 │   ├── opt/rocm-7.2.1/
 │   ├── deps/
-│   └── noble/                 # ld-linux-aarch64.so.1 + glibc
+│   └── noble/                 # ld-linux-aarch64.so.1 or ld-linux-x86-64.so.2 + glibc
 ├── blas/opt/rocm-7.2.1/
 ├── dnn/opt/rocm-7.2.1/
 ├── aot/lib/                   # AOTriton 0.15 + GPU images

@@ -56,7 +56,8 @@ and caches are kept. -Uninstall does the same.
 param(
     [Parameter(ParameterSetName='Remove')][Alias('Uninstall')][switch]$Unregister,
     [Parameter(ParameterSetName='Install')][switch]$BinaryOnly,
-    [Parameter(ParameterSetName='Probe')][switch]$Check
+    [Parameter(ParameterSetName='Probe')][switch]$Check,
+    [string]$DepsDir
 )
 $ErrorActionPreference='Stop'
 Push-Location "$PSScriptRoot/.."
@@ -84,17 +85,23 @@ try {
         if ($LASTEXITCODE -or $engineCpu -ne $cpu) {throw "Expected Docker Desktop WSL2 $cpu"}
         wsl -d docker-desktop -e sh -c 'test -c /dev/dxg && test -x /proc/$(pidof dockerd)/root/usr/bin/runc'
         if ($LASTEXITCODE) {throw 'Expected /dev/dxg and runc'}
+        if ($DepsDir -and !$packaged) {throw 'DepsDir requires an installation package'}
         if ($packaged) {
+            $depArgs=@()
+            if ($DepsDir) {
+                if (!$DepsDir.StartsWith('/')) {throw 'Use an absolute Linux path in the Ubuntu WSL distribution'}
+                $depArgs=@('--deps-dir',$DepsDir)
+            }
             # Package: Ubuntu verifies and unpacks it, then Docker Desktop receives one tar file.
             if ($BinaryOnly) {throw 'BinaryOnly is for source checkouts'}
             if ($Check) {
-                wsl -d Ubuntu -e python3 -B installer/prepare.py wsl2 --check
+                wsl -d Ubuntu -e python3 -B installer/prepare.py wsl2 --check @depArgs
                 if ($LASTEXITCODE) {throw 'Package check failed'}
                 return
             }
             $archive="bundle-$([guid]::NewGuid()).tar.gz"
             try {
-                wsl -d Ubuntu -e python3 -B installer/prepare.py wsl2 --archive $archive
+                wsl -d Ubuntu -e python3 -B installer/prepare.py wsl2 --archive $archive @depArgs
                 if ($LASTEXITCODE) {throw 'Dependency staging failed'}
                 wsl -d docker-desktop -e sh "$repo/installer/deploy-runtime.sh" "$repo" package $archive
                 if ($LASTEXITCODE) {throw 'Deployment failed'}

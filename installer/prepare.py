@@ -14,11 +14,9 @@ Requires Ubuntu 24.04 with Python 3.12+, dpkg, curl, libdrm-amdgpu1,
 libelf1t64, libnuma1 and libzstd1. The package must match the CPU of this
 machine. A source checkout has no package.json and cannot be used.
 
-Where the dependencies come from, as recorded in package.json:
-    online     downloaded to ~/.cache/radeon-cuda and checked by SHA-256.
-               With sudo this is the cache of root
-    offline    the cache/ directory in the package
-    external   the deps/ directory you provide (ARM64, see docs/packages.md)
+Pass --deps-dir DIR for a trusted prepared Linux dependency tree. Otherwise
+use an adjacent deps/ tree, bundled archives or the pinned x86-64 downloads.
+ARM64 requires a local tree. See docs/packages.md.
 
 --check never downloads anything. For online packages it therefore does not
 check the dependencies. It does not test the GPU.
@@ -111,24 +109,28 @@ def check_deps(root,cpu):
         verify(root/name,cpu)
 
 
-def prepare(dst, info, files):
-    """Create dst from the payload and dependencies. dst must not exist."""
-    if info['dependencies']=='external':
-        shutil.copytree(ROOT/'deps',dst,symlinks=True)
-    else:
-        dst.mkdir()
-    shutil.copytree(ROOT/'payload',dst,dirs_exist_ok=True)
+def prepare(dst, info, files, system, local):
+    """Merge only the dependency directories into a fresh staged payload."""
+    shutil.copytree(ROOT/'payload',dst)
+    if local:
+        for folder in ('rcd','blas','dnn','aot/lib'):
+            shutil.copytree(local/folder,dst/folder,symlinks=True,dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns('flash.so') if folder=='aot/lib' else None)
+        for tool in ('ptxas','cuobjdump','nvdisasm'):
+            shutil.copy2(local/'hook/bin'/tool,dst/'hook/bin'/tool)
+            (dst/'hook/bin'/tool).chmod(0o755)
     for path in info['sha256']:
         if path != 'hook/version':
             (dst/path).chmod(0o755)
     if files:
-        dependencies(dst,files,info['platform'])
+        dependencies(dst,files,system)
     check_deps(dst,info['cpu'])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('system',choices=['linux','wsl2'],help='platform of the package')
+    parser.add_argument('system',choices=['linux','wsl2'],help='target Docker environment')
+    parser.add_argument('--deps-dir',type=Path,help='trusted prepared dependency tree')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check',action='store_true',help='verify the package without creating files')
     mode.add_argument('--output',type=Path,metavar='DIR',help='prepare the files in this new directory')
@@ -136,8 +138,8 @@ def main():
     args = parser.parse_args()
     info = json.loads((ROOT/'package.json').read_text())
     cpu = info['cpu']
-    if cpu != platform.machine() or args.system != info['platform']:
-        sys.exit(f"Package requires {info['platform']} {cpu}")
+    if cpu != platform.machine() or args.system not in info['platforms']:
+        sys.exit(f"Package requires Linux or WSL2 on {cpu}")
     for name,expected in info['sha256'].items():
         path = ROOT/'payload'/name
         if sha(path) != expected:
@@ -145,13 +147,19 @@ def main():
         if name != 'hook/version':
             verify(path,cpu)
     files = {}
-    if cpu == 'aarch64':
-        if info['dependencies'] != 'external' or not (ROOT/'deps').is_dir():
-            sys.exit('Experimental ARM64 kit requires a trusted ARM64 deps/ tree. See docs/packages.md')
-        verify(ROOT/"deps/rcd/noble/ld-linux-aarch64.so.1",cpu)
-        check_deps(ROOT/'deps',cpu)
+    local = args.deps_dir
+    if local is None and (ROOT/'deps').is_dir():
+        local = ROOT/'deps'
+    if local is not None:
+        if not local.is_dir():
+            sys.exit(f'Missing dependency directory: {local}')
+        loader = 'ld-linux-aarch64.so.1' if cpu=='aarch64' else 'ld-linux-x86-64.so.2'
+        verify(local/'rcd/noble'/loader,cpu)
+        check_deps(local,cpu)
+    elif cpu=='aarch64':
+        sys.exit('Experimental ARM64 kit requires a trusted ARM64 deps/ tree. See docs/packages.md')
     else:
-        offline = info['dependencies']=='offline'
+        offline = info['bundled_dependencies']
         for tool in (['dpkg-deb'] if offline else ['curl','dpkg-deb']):
             if not shutil.which(tool):
                 sys.exit('Missing '+tool)
@@ -162,13 +170,13 @@ def main():
     elif args.archive:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)/'bundle'
-            prepare(dst,info,files)
+            prepare(dst,info,files,args.system,local)
             # Keep the Windows transfer smaller than the installed ROCm tree.
             opts = {'mode':'x:gz', 'compresslevel':1} if args.archive.name.endswith('.tar.gz') else {'mode':'x'}
             with tarfile.open(args.archive, **opts) as tar:
                 tar.add(dst,arcname='.')
     else:
-        prepare(args.output,info,files)
+        prepare(args.output,info,files,args.system,local)
 
 
 if __name__ == '__main__':

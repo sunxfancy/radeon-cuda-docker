@@ -2,16 +2,20 @@
 #requires -Version 7.0
 # Release packaging replaces the version and checksum below.
 [CmdletBinding()]
-param([switch]$Check, [switch]$Unregister, [string]$PackagePath)
+param([switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Use the Linux installer on Linux.' }
 if ($Check -and $Unregister) { throw 'Choose one mode.' }
 $version = '@VERSION@'
-$sha = '@SHA256@'
-if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
 $cpu = wsl.exe -d docker-desktop -e uname -m
-if ($LASTEXITCODE -or $cpu -ne 'x86_64') { throw 'Start x86-64 Docker Desktop with WSL2. ARM64 requires the external kit.' }
-$name = "radeon-cuda-docker-$version-wsl2-x86_64-online"
+if ($LASTEXITCODE) { throw 'Start Docker Desktop with WSL2.' }
+switch ($cpu) {
+    'x86_64' { $arch='x86_64'; $sha='@SHA256_x86_64@' }
+    'aarch64' { $arch='arm64'; $sha='@SHA256_arm64@' }
+    default { throw "Unsupported CPU: $cpu" }
+}
+if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
+$name = "radeon-cuda-docker-$version-$arch"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("rcd-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
@@ -26,6 +30,7 @@ try {
     Write-Host "Verified $name.zip"
     Expand-Archive -LiteralPath $zip -DestinationPath $tmp
     $options = @{}
+    if ($DepsDir) { $options.DepsDir = $DepsDir }
     if ($Check) { $options.Check = $true }
     if ($Unregister) { $options.Unregister = $true }
     & "$tmp/$name/installer/install-radeon-cuda.ps1" @options

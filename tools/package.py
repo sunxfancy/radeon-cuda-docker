@@ -10,18 +10,10 @@ From the repository root, on Linux or in WSL, with Python 3.12+:
     bash tools/package.sh online x86_64 aarch64
     bash tools/package.sh offline x86_64
 
-Modes:
-    online    The installer downloads the pinned dependencies. ARM64 packages
-              are always named external instead, because the user must supply
-              the ARM64 libraries.
-    offline   The archive contains the dependencies. x86-64 only. Review the
-              vendor terms before sharing such a package.
-
-Each CPU produces a .tar.gz for native Linux and a .zip for WSL2, both with
-Linux binaries. package.json inside records the version, platform, CPU and
-payload checksums. dist/SHA256SUMS is rewritten and lists only the archives
-from this run. Check the four standard packages with
-tools/verify_packages.py.
+One ZIP per CPU serves both native Linux and Docker Desktop WSL2.
+Standard packages contain project binaries only. The installer selects
+dependencies at install time. Private offline x86-64 ZIPs include vendor
+archives. Review their terms before sharing. SHA256SUMS covers this run.
 
 RCD_OFFLINE=yes prevents downloads and requires a filled build/pack-cache.
 """
@@ -30,7 +22,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import tarfile
 import tempfile
 import tomllib
 import zipfile
@@ -42,15 +33,13 @@ VERSION = tomllib.loads(Path('runtime/Cargo.toml').read_text())['package']['vers
 
 
 def pack(cpu, mode):
-    """Write the Linux and WSL2 archives for one CPU and yield checksum lines."""
+    """Write a shared Linux/WSL2 ZIP for one CPU and yield checksum lines."""
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[cpu]
     payload = Path('build/rcd')/cpu/'release/payload'
     if not (payload/'runtime').is_file():
         raise SystemExit(f'Build {cpu} with --release first')
-    if cpu == 'aarch64':
-        if mode == 'offline':
-            raise SystemExit('ARM64 requires a matching external dependency tree')
-        mode = 'external'
+    if cpu == 'aarch64' and mode == 'offline':
+        raise SystemExit('ARM64 requires a matching local dependency tree')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(payload, root/'payload')
@@ -81,24 +70,21 @@ def pack(cpu, mode):
             for name,path in deps.items():
                 shutil.copyfile(path,root/'cache'/name)
         hashes = {str(p.relative_to(root/'payload')):sha(p) for p in sorted((root/'payload').rglob('*')) if p.is_file()}
-        for system,ext in [('linux','.tar.gz'),('wsl2','.zip')]:
-            info = dict(version=VERSION, platform=system, cpu=cpu, dependencies=mode, sha256=hashes)
-            (root/'package.json').write_text(json.dumps(info,indent=2)+'\n')
-            name = f'radeon-cuda-docker-{VERSION}-{system}-{arch}-{mode}'
-            out = DIST/(name+ext)
-            # Rename at the end so an interrupted run leaves no partial archive.
-            part = out.with_suffix(out.suffix+'.part')
-            if system == 'linux':
-                with tarfile.open(part,'w:gz',compresslevel=2) as archive:
-                    archive.add(root,arcname=name)
-            else:
-                with zipfile.ZipFile(part,'w',zipfile.ZIP_DEFLATED,compresslevel=2) as archive:
-                    for p in sorted(root.rglob('*')):
-                        if p.is_file():
-                            archive.write(p,Path(name)/p.relative_to(root))
-            part.replace(out)
-            print(out,flush=True)
-            yield sha(out)+'  '+out.name+'\n'
+        info = dict(version=VERSION, platforms=['linux','wsl2'], cpu=cpu,
+                    bundled_dependencies=mode=='offline', sha256=hashes)
+        (root/'package.json').write_text(json.dumps(info,indent=2)+'\n')
+        name = f'radeon-cuda-docker-{VERSION}-{arch}'
+        if mode == 'offline':
+            name += '-offline'
+        out = DIST/(name+'.zip')
+        part = out.with_suffix('.zip.part')
+        with zipfile.ZipFile(part,'w',zipfile.ZIP_DEFLATED,compresslevel=2) as archive:
+            for p in sorted(root.rglob('*')):
+                if p.is_file():
+                    archive.write(p,Path(name)/p.relative_to(root))
+        part.replace(out)
+        print(out,flush=True)
+        yield sha(out)+'  '+out.name+'\n'
 
 
 if __name__ == '__main__':

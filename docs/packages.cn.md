@@ -4,16 +4,19 @@
 
 按 Docker 所在平台和 Linux CPU 架构选包。Linux 执行 `uname -m`，Windows 在 PowerShell 执行 `wsl -d docker-desktop -e uname -m`。Windows 包中的程序运行在 WSL2 的 Linux 环境内。
 
-| 文件名后缀 | 目标平台 | 验证范围 |
+| ZIP | 平台 | 依赖来源 |
 | --- | --- | --- |
-| `linux-x86_64-online.tar.gz` | 原生 Linux | 通过包检查，未做原生 GPU 实测 |
-| `wsl2-x86_64-online.zip` | Windows + WSL2 | 已在 R9700 上通过安装前检查 |
-| `linux-arm64-external.tar.gz` | 原生 ARM64 Linux | 交叉编译通过，需自备依赖 |
-| `wsl2-arm64-external.zip` | Windows ARM64 + WSL2 | 交叉编译通过，需自备依赖 |
+| `radeon-cuda-docker-<版本>-x86_64.zip` | Linux 和 Windows WSL2 | 默认下载，也可提供本地依赖 |
+| `radeon-cuda-docker-<版本>-arm64.zip` | Linux 和 Windows WSL2 | 实验性，须提供本地 ARM64 依赖 |
+
+同一 CPU 架构在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原来的四个分平台包和旧版安装脚本。以下新参数仅适用于新版脚本与对应的 ZIP。
+
+- 本地 ZIP 可用 `./install-radeon-cuda.ps1 -PackagePath ./包名.zip -Check` 或 `bash install-radeon-cuda.sh --package-path ./包名.zip --check` 验证。发布脚本检查版本与摘要。手动解压时直接使用包内 installer 目录下的脚本。
+- 本地依赖目录使用 `-DepsDir /opt/rcd-deps` 或 `--deps-dir /opt/rcd-deps`，需提供下文目录结构。Windows 下填写 WSL Ubuntu 内的绝对路径。未指定时先查找解压目录中的 deps/，再使用离线归档或下载锁定的 x86-64 依赖。
 
 ## 从 GitHub Release 安装（x86-64）
 
-下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。首次安装需要联网下载依赖。ARM64 请使用外部依赖包。
+下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。首次安装需要联网下载依赖。ARM64 需要自备依赖。
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -84,7 +87,7 @@ python3 tools/verify_packages.py
 ./tools/build.ps1 -Arch all -Package -Test
 ```
 
-安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本要求同时存在四个标准包。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
+安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本要求同时存在两个标准 ZIP。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
 
 | Bash 参数 | PowerShell 参数 | 用途 |
 | --- | --- | --- |
@@ -95,9 +98,9 @@ python3 tools/verify_packages.py
 
 完整离线安装尚未验证。重新分发第三方依赖前，请查阅相应许可条款。
 
-## 实验性 ARM64 包
+## 本地依赖与实验性 ARM64
 
-两个 ARM64 包都需要在 `package.json` 旁准备可信的 ARM64 `deps/` 目录，保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
+ARM64 包需要在 `package.json` 旁准备可信的 ARM64 `deps/` 目录，保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
 
 ```text
 deps/
@@ -105,7 +108,7 @@ deps/
 │   ├── zluda/
 │   ├── opt/rocm-7.2.1/
 │   ├── deps/
-│   └── noble/                 # ld-linux-aarch64.so.1 + glibc
+│   └── noble/                 # ld-linux-aarch64.so.1 or ld-linux-x86-64.so.2 + glibc
 ├── blas/opt/rocm-7.2.1/
 ├── dnn/opt/rocm-7.2.1/
 ├── aot/lib/                   # AOTriton 0.15 + GPU images
