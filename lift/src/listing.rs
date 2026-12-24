@@ -1208,6 +1208,24 @@ impl Emitter<'_> {
                 line!("cvt.{rnd}{ftz}.{sign}.f32 {}, {}", r!(0), f!(1))
             }
             "TEX" | "TLD" if matches!(s, "TEX.SCR.LL" | "TLD.SCR.LZ") => self.texture(s, x)?,
+            "MUFU" if matches!(s, "MUFU.RCP64H" | "MUFU.RSQ64H") => {
+                let op = if s == "MUFU.RCP64H" { "rcp" } else { "rsqrt" };
+                line!("mov.b64 %wide, {{0, {}}}", v!(1));
+                line!("{op}.approx.ftz.f64 %wide, %wide");
+                line!("mov.b64 {{%tmp, {}}}, %wide", r!(0));
+            }
+            "REDUX" => {
+                let op = match s {
+                    "REDUX.SUM" | "REDUX.SUM.S32" => "add.u32",
+                    "REDUX.MIN" => "min.u32",
+                    "REDUX.MAX" => "max.u32",
+                    "REDUX.MIN.S32" => "min.s32",
+                    "REDUX.MAX.S32" => "max.s32",
+                    _ => return Err(format!("unsupported {s}")),
+                };
+                line!("activemask.b32 %tmp");
+                line!("redux.sync.{op} {}, {}, %tmp", r!(0), v!(1));
+            }
             "MUFU" => {
                 let op = match s {
                     "MUFU.SQRT" => "sqrt.approx.ftz",
@@ -1288,7 +1306,10 @@ impl Emitter<'_> {
                 let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
                 line!("atom.global.inc.u32 {dst}, [%wide{offset:+}], {}", v!(3))
             }
-            "ATOMG" if s == "ATOMG.E.ADD.STRONG.GPU" => {
+            "ATOMG"
+                if matches!(s, "ATOMG.E.ADD.STRONG.GPU" | "ATOMG.E.ADD.S32.STRONG.GPU")
+                    && get(0)? == "PT" =>
+            {
                 self.addr64(get(2)?.trim_matches(['[', ']']).trim_end_matches(".64"))?;
                 line!("atom.global.add.u32 {}, [%wide], {}", r!(1), v!(3))
             }
@@ -1326,6 +1347,86 @@ fn address(s: &str) -> Res<(&str, i64)> {
         return Ok((r, -num(k)?));
     }
     Ok((s, 0))
+}
+
+// Specialize direct calls whose immediately preceding MOV proves the return PC.
+// Check the emitted operands too: a vector or register pair may implicitly write
+// the link register even when it is absent from the printed SASS operands.
+fn inline_leaf_calls(
+    body: &str,
+    ins: &[(i64, String, u32)],
+    offsets: &[usize],
+    labels: &std::collections::BTreeSet<i64>,
+) -> String {
+    let local_label = regex::Regex::new(r"\b(?:L|skip)[0-9]+\b").unwrap();
+    let mut result = String::new();
+    let mut cursor = 0;
+    let mut budget = 1024 * 1024;
+    for (i, (pc, op, _)) in ins.iter().enumerate().skip(1) {
+        let Some(target) = op.strip_prefix("CALL.REL.NOINC ").and_then(|v| num(v).ok()) else {
+            continue;
+        };
+        if labels.contains(pc) || target < 0 || target % 16 != 0 {
+            continue;
+        }
+        let start = (target / 16) as usize;
+        let Some(region) = ins.get(start..) else {
+            continue;
+        };
+        let Some((link, value)) = ins[i - 1]
+            .1
+            .strip_prefix("MOV ")
+            .and_then(|s| s.split_once(", "))
+        else {
+            continue;
+        };
+        if num(value).ok() != Some(pc + 16) || !link.starts_with('R') || link == "RZ" {
+            continue;
+        }
+        let ret = format!("RET.REL.NODEC {link} 0x0");
+        let Some(n) = region.iter().take(512).position(|(_, op, _)| {
+            op.contains("RET") || op.contains("CALL") || op.contains("EXIT")
+        }) else {
+            continue;
+        };
+        if region[n].1 != ret {
+            continue;
+        }
+        let end = start + n;
+        let mut fragment = &body[offsets[start]..offsets[end]];
+        let return_label = format!("L{}:\n", ins[end].0);
+        if body[offsets[end]..].starts_with(&return_label) {
+            fragment = &body[offsets[start]..offsets[end] + return_label.len()];
+        }
+        let link_reg = format!("r{}", &link[1..]);
+        if fragment.len() > budget
+            || fragment
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|v| v == link_reg)
+        {
+            continue;
+        }
+        let defined: std::collections::HashSet<_> = fragment
+            .lines()
+            .filter_map(|s| s.strip_suffix(':'))
+            .collect();
+        if !local_label
+            .find_iter(fragment)
+            .all(|m| defined.contains(m.as_str()))
+        {
+            continue;
+        }
+        result.push_str(&body[cursor..offsets[i]]);
+        result.push_str(
+            &local_label.replace_all(fragment, |caps: &regex::Captures| {
+                format!("call{pc}_{}", &caps[0])
+            }),
+        );
+        cursor = offsets[i + 1];
+        budget -= fragment.len();
+    }
+    result.push_str(&body[cursor..]);
+    result
 }
 
 pub fn lower(
@@ -1452,8 +1553,10 @@ pub fn lower(
             }
         }
     }
+    let mut offsets = Vec::with_capacity(ins.len() + 1);
     let mut skip_to = 0;
     for (idx, (pc, text, raw)) in ins.iter().cloned().enumerate() {
+        offsets.push(e.body.len());
         if idx < skip_to {
             continue;
         }
@@ -1557,6 +1660,10 @@ pub fn lower(
         if !guard.is_empty() {
             writeln!(e.body, "skip{pc}:").unwrap()
         }
+    }
+    if !e.returns.is_empty() {
+        offsets.push(e.body.len());
+        e.body = inline_leaf_calls(&e.body, &ins, &offsets, &labels);
     }
     let args = e
         .args
@@ -1663,6 +1770,54 @@ mod tests {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn high_word_math_and_active_lane_reductions() {
+        for (sass, ptx) in [("MUFU.RCP64H", "rcp"), ("MUFU.RSQ64H", "rsqrt")] {
+            let output = single(&format!("{sass} R3, R3")).unwrap();
+            assert!(output.contains(&format!("mov.b64 %wide, {{0, %r3}};\n{ptx}.approx.ftz.f64 %wide, %wide;\nmov.b64 {{%tmp, %r3}}, %wide;")));
+        }
+        for (sass, ptx) in [
+            ("SUM", "add.u32"),
+            ("MIN", "min.u32"),
+            ("MAX.S32", "max.s32"),
+        ] {
+            let output = single(&format!("@P0 REDUX.{sass} UR4, R3")).unwrap();
+            assert!(output.contains(&format!(
+                "activemask.b32 %tmp;\nredux.sync.{ptx} %u4, %r3, %tmp;"
+            )));
+        }
+    }
+
+    #[test]
+    fn repeated_direct_calls_clone_closed_leaf_and_preserve_dynamic_returns() {
+        let ops = [
+            "MOV R2, 0x20",
+            "CALL.REL.NOINC 0x70",
+            "MOV R2, 0x40",
+            "CALL.REL.NOINC 0x70",
+            "EXIT",
+            "NOP",
+            "NOP",
+            "MOV R4, R5",
+            "@P0 BRA 0x90",
+            "RET.REL.NODEC R2 0x0",
+        ];
+        let emit = |ops: &[&str]| {
+            let listing: String = ops
+                .iter()
+                .enumerate()
+                .map(|(i, op)| format!("/*{:04x}*/ {op} ; /* 0x0 */\n/* 0x0 */\n", i * 16))
+                .collect();
+            lower("probe", &listing, &[], &[], None, None, None).unwrap()
+        };
+        let ptx = emit(&ops);
+        assert!(ptx.contains("call16_L144:") && ptx.contains("call48_L144:"));
+        assert!(!ptx.contains("bra L112;"));
+        let mut clobbered = ops;
+        clobbered[7] = "MOV R2, R5";
+        assert_eq!(emit(&clobbered).matches("bra L112;").count(), 2);
     }
 
     #[test]
