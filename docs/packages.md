@@ -82,11 +82,11 @@ Docker event subscription expires within 60 seconds.
 
 Bundled archives are under `cache/` in the extracted package. The installer deploys the unpacked libraries under `/var/lib/docker/radeon-cuda/native/` as seen by the Docker engine. The runtime mounts them read-only at container startup. To inspect the mounts from inside a container and run the GPU kernel tests, follow the [mount table and hardware verification steps](docker-mounts.md).
 
-Check that the output includes `radeon-cuda`. Then test a trusted, locally available CUDA PyTorch image with a matching CPU architecture. Replace IMAGE with its tag. The expected tensor sum is 6.
+Check that the output includes `radeon-cuda`. The following offline smoke test uses a local PyTorch 2.9.1 CUDA 13 image. Its cudnn profile starts Python with the bundled runtime loader. The expected tensor sum is 6.
 
 ```sh
 docker info --format '{{json .Runtimes}}'
-docker run --rm --runtime=radeon-cuda IMAGE python -c "import torch; print(torch.arange(4, device='cuda').sum().item())"
+docker run --rm --pull=never --network none --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; x=torch.arange(4,device='cuda'); total=x.sum().item(); print(torch.cuda.get_device_name(0), total); assert total == 6"
 ```
 
 To remove registration, run `./installer/install-radeon-cuda.ps1 -Unregister` on Windows or `sudo bash installer/install-radeon-cuda.sh --uninstall` on Linux. Staged files and caches may remain.
