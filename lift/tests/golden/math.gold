@@ -24,3 +24,34 @@ FMUL R3, R0, R4
 >>>
 add.rn.f32 %r0, %r1, %r2;
 mul.rn.f32 %r3, %r0, %r4;
+
+<<< double_alias format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+DADD R2, R2, R4
+>>>
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+add.rn.f64 %wide, %prod, %wide;
+mov.b64 {%r2, %r3}, %wide;
+
+<<< double_round format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+DADD.RM R2, -R4, |R6|
+>>>
+mov.b64 %wide, {%r4, %r5};
+neg.f64 %wide, %wide;
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r6, %r7};
+abs.f64 %wide, %wide;
+add.rm.f64 %wide, %prod, %wide;
+mov.b64 {%r2, %r3}, %wide;
+
+<<< double_fused format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+DFMA R4, R2, R4, R6
+>>>
+mov.b64 %wide, {%r2, %r3};
+mov.b64 %prod, %wide;
+mov.b64 %wide, {%r4, %r5};
+mov.b64 %double_b, %wide;
+mov.b64 %wide, {%r6, %r7};
+fma.rn.f64 %wide, %prod, %double_b, %wide;
+mov.b64 {%r4, %r5}, %wide;

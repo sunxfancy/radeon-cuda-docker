@@ -22,7 +22,7 @@ fn pass(v: bool, msg: &str) -> Res<()> {
         Err(msg.to_owned())
     }
 }
-fn reg(s: &str) -> Res<String> {
+pub(super) fn reg(s: &str) -> Res<String> {
     if matches!(s, "RZ" | "URZ") {
         return Ok("0".into());
     }
@@ -110,7 +110,8 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
     Ok(result)
 }
 struct Emitter<'a> {
-    table: Option<(u64, &'a [u8])>,
+    banks: Option<&'a super::banks::Banks>,
+    used_symbols: std::collections::BTreeSet<usize>,
     args: Vec<Arg>,
     bank: &'a [u8],
     body: String,
@@ -162,12 +163,18 @@ impl Emitter<'_> {
             self.line(format!("mov.u32 {dest}, {sys}"));
             return Ok(dest);
         }
-        if bank == 4
-            && base.is_empty()
-            && bytes == 8
-            && self.table.is_some_and(|(addr, _)| addr == off as u64)
-        {
-            self.line("mov.u64 %wide, 0".into());
+        if matches!(bank, 3 | 4) {
+            let banks = self.banks.ok_or("missing module constant banks")?;
+            // cuobjdump prints absolute constant-bank offsets above 0x7fff
+            // as signed 16-bit displacements. Indexed displacements stay signed.
+            let off = if base.is_empty() && (-32768..0).contains(&off) {
+                off + 65536
+            } else {
+                off
+            };
+            let instructions =
+                banks.load(bank, base, off, bytes, kind, &dest, &mut self.used_symbols)?;
+            self.body.push_str(&instructions);
             return Ok(dest);
         }
         if bank == 2 {
@@ -269,6 +276,34 @@ impl Emitter<'_> {
             v = t
         }
         Ok(v)
+    }
+    fn double_operand(&mut self, operand: &str) -> Res<String> {
+        let src = operand.trim_start_matches(['+', '-']).trim_matches('|');
+        if !(src.starts_with('R') || src.starts_with("UR") || src.starts_with("c[")) {
+            return Ok(format!("0d{:08x}00000000", self.raw));
+        }
+        if src.starts_with("c[0x2][") {
+            let offset = num(src.trim_start_matches("c[0x2][").trim_end_matches(']'))?;
+            let start = usize::try_from(offset).map_err(|_| "constant2 double offset")?;
+            let data = self
+                .bank
+                .get(start..)
+                .and_then(|b| b.get(..8))
+                .ok_or("constant2 double bounds")?;
+            self.line(format!(
+                "mov.b64 %wide, 0d{:016x}",
+                u64::from_le_bytes(data.try_into().unwrap())
+            ));
+        } else {
+            self.addr64(src)?;
+        }
+        if operand.contains('|') {
+            self.line("abs.f64 %wide, %wide".into());
+        }
+        if operand.starts_with('-') {
+            self.line("neg.f64 %wide, %wide".into());
+        }
+        Ok("%wide".into())
     }
     fn addr64(&mut self, s: &str) -> Res<()> {
         if s.starts_with("c[") {
@@ -713,8 +748,8 @@ impl Emitter<'_> {
                 }
             }
             "F2F" if s == "F2F.F32.F64" => {
-                self.addr64(get(1)?)?;
-                line!("cvt.rn.f32.f64 {}, %wide", r!(0))
+                let src = self.double_operand(get(1)?)?;
+                line!("cvt.rn.f32.f64 {}, {src}", r!(0))
             }
             "F2F" if s == "F2F.F64.F32" => {
                 line!("cvt.f64.f32 %wide, {}", f!(1));
@@ -779,34 +814,26 @@ impl Emitter<'_> {
             }
             "POPC" => line!("popc.b32 {}, {}", r!(0), v!(1)),
             "BREV" => line!("brev.b32 {}, {}", r!(0), v!(1)),
-            "DMUL" if get(2)? == "c[0x2][0x0]" => {
-                let bits = u64::from_le_bytes(
-                    self.bank
-                        .get(..8)
-                        .ok_or("constant2 double")?
-                        .try_into()
-                        .unwrap(),
-                );
-                self.addr64(get(1)?)?;
-                line!("mul.rn.f64 %wide, %wide, 0d{bits:016x}");
-                line!("mov.b64 {}, %wide", pair(get(0)?)?)
-            }
-            "LDG" if s == "LDG.E.CONSTANT" => {
-                let src = get(1)?
-                    .strip_prefix('[')
-                    .and_then(|x| x.strip_suffix(".64]"))
-                    .ok_or("table addressing")?;
-                let (_, table) = self.table.ok_or("unresolved constant table")?;
-                line!("mov.u32 %tmp, {}", reg(src)?);
-                line!("mov.u32 {}, 0", r!(0));
-                for (i, word) in table.chunks_exact(4).enumerate() {
-                    line!("setp.eq.u32 %cond, %tmp, {}", 4 * i);
-                    line!(
-                        "@%cond mov.u32 {}, {}",
-                        r!(0),
-                        u32::from_le_bytes(word.try_into().unwrap())
-                    )
+            "DADD" | "DMUL" | "DFMA" => {
+                let round = match s.split_once('.').map(|(_, m)| m) {
+                    None | Some("RN") => "rn",
+                    Some("RM") => "rm",
+                    Some("RP") => "rp",
+                    Some("RZ") => "rz",
+                    _ => return Err(format!("unsupported {s}")),
+                };
+                let a = self.double_operand(get(1)?)?;
+                line!("mov.b64 %prod, {a}");
+                let b = self.double_operand(get(2)?)?;
+                if root == "DFMA" {
+                    line!("mov.b64 %double_b, {b}");
+                    let c = self.double_operand(get(3)?)?;
+                    line!("fma.{round}.f64 %wide, %prod, %double_b, {c}")
+                } else {
+                    let op = if root == "DADD" { "add" } else { "mul" };
+                    line!("{op}.{round}.f64 %wide, %prod, {b}")
                 }
+                line!("mov.b64 {}, %wide", pair(get(0)?)?)
             }
             "LD" | "ST" | "LDG" | "STG" | "LDS" | "STS" => {
                 let load = root.starts_with("LD");
@@ -858,7 +885,9 @@ impl Emitter<'_> {
                 if s.contains(".STRONG") {
                     line!("membar.gl")
                 }
-                if load {
+                if s == "LDG.E.CONSTANT" {
+                    line!("ld.{width}{ty} {values}, [{adr}+{off}]")
+                } else if load {
                     line!("ld.{space}.{width}{ty} {values}, [{adr}+{off}]")
                 } else {
                     line!("st.{space}.{width}{ty} [{adr}+{off}], {values}")
@@ -1023,14 +1052,15 @@ pub fn lower(
     bank: &[u8],
     code: Option<&[u8]>,
     smem: Option<u64>,
-    table: Option<(u64, &[u8])>,
+    banks: Option<&super::banks::Banks>,
 ) -> Res<String> {
     pass(
         name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "entry name",
     )?;
     let mut e = Emitter {
-        table,
+        banks,
+        used_symbols: Default::default(),
         args: params(info)?,
         bank,
         body: String::new(),
@@ -1189,8 +1219,11 @@ pub fn lower(
     } else {
         ""
     };
+    let globals = banks
+        .map(|b| b.declarations(&e.used_symbols))
+        .unwrap_or_default();
     let mut out = format!(
-        ".version 7.1\n.target sm_80\n.address_size 64\n{dynamic}.visible .entry {name}({args})\n{{\n"
+        ".version 7.1\n.target sm_80\n.address_size 64\n{globals}{dynamic}.visible .entry {name}({args})\n{{\n"
     );
     for (ty, names) in [
         ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase"),
@@ -1201,6 +1234,12 @@ pub fn lower(
         for reg in names.split_whitespace() {
             writeln!(out, ".reg .{ty} %{reg};").unwrap()
         }
+    }
+    if !e.used_symbols.is_empty() {
+        out.push_str(".reg .pred %sym_pred;\n.reg .b64 %symbol_addr, %sym_offset;\n.reg .b32 %sym_index, %sym_part, %sym_other;\n");
+    }
+    if e.body.contains("%double_b") {
+        out.push_str(".reg .b64 %double_b;\n");
     }
     if e.frame > 0 {
         writeln!(out, ".local .align 16 .b8 frame[{}];\n.reg .b32 %stacktop;\nmov.u32 %stacktop, frame;\nadd.u32 %stacktop, %stacktop, {};", e.frame, e.frame).unwrap();

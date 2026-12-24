@@ -130,3 +130,41 @@ fn invalid_command_line_is_an_error() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires ptxas and cuobjdump on PATH"]
+fn relocated_global_and_indexed_constant_survive_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let cubin = dir.path().join("input.cubin");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bank_sum.ptx");
+    let assemble = |src: &Path, dest: &Path| {
+        let result = Command::new("ptxas")
+            .arg("-arch=sm_80")
+            .arg(src)
+            .arg("-o")
+            .arg(dest)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    assemble(&source, &cubin);
+    let output = Command::new(TOOL)
+        .arg("--ptx")
+        .arg(cubin)
+        .arg("bank_sum")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    for fragment in [
+        ".const .align 8 .b8 weights[24]",
+        ".b8 bias[8]",
+        "add.rn.f64",
+        "ld.const.u64",
+    ] {
+        assert!(text.contains(fragment), "{fragment} missing in {text}");
+    }
+    let recovered = dir.path().join("recovered.ptx");
+    fs::write(&recovered, text).unwrap();
+    assemble(&recovered, &dir.path().join("roundtrip.cubin"));
+}

@@ -548,6 +548,8 @@ fn selected(bytes: &[u8], ptx: bool, kernel: Option<&str>) -> Result<String, Str
     Ok(out)
 }
 
+#[path = "banks.rs"]
+mod banks;
 #[path = "listing.rs"]
 mod listing;
 fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, String> {
@@ -572,42 +574,9 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     }
     let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
     let smem = section(".nv.shared").map(|s| s.size());
-    let mut table = None;
-    if text.contains("LDG.E.CONSTANT") {
-        use object::ObjectSymbol;
-        let records = elf
-            .section_by_name(".rel.nv.constant4")
-            .ok_or("missing constant relocations")?
-            .data()
-            .map_err(|e| e.to_string())?;
-        for rel in records.chunks_exact(16) {
-            let off = u64::from_le_bytes(rel[..8].try_into().unwrap());
-            let ty = u32::from_le_bytes(rel[8..12].try_into().unwrap());
-            if ty != 2 {
-                continue;
-            }
-            let id = u32::from_le_bytes(rel[12..].try_into().unwrap()) as usize;
-            let sym = elf
-                .symbol_by_index(object::SymbolIndex(id))
-                .map_err(|e| e.to_string())?;
-            if sym.name().ok() != Some("__cudart_i2opi_f") || sym.size() != 24 {
-                continue;
-            }
-            let storage = elf
-                .section_by_index(sym.section_index().ok_or("table section")?)
-                .map_err(|e| e.to_string())?;
-            let begin = sym
-                .address()
-                .checked_sub(storage.address())
-                .ok_or("table address")? as usize;
-            let payload = storage
-                .data()
-                .map_err(|e| e.to_string())?
-                .get(begin..)
-                .and_then(|s| s.get(..24));
-            table = payload.map(|bytes| (off, bytes));
-        }
-    }
+    let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") {
+        Some(banks::read(&elf)?)
+    } else { None };
     listing::lower(
         name,
         text,
@@ -615,7 +584,7 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
         data(".nv.constant2").unwrap_or_default(),
         Some(code),
         smem,
-        table,
+        banks.as_ref(),
     )
 }
 

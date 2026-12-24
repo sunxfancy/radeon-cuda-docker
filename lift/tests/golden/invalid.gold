@@ -46,7 +46,7 @@ error: 0x0: LDC R0, c[0x0][0x94] (system constant 148)
 <<< missing_table format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
 LDC.64 R0, c[0x4][0x70]
 >>>
-error: 0x0: LDC.64 R0, c[0x4][0x70] (unsupported constant bank)
+error: 0x0: LDC.64 R0, c[0x4][0x70] (missing module constant banks)
 
 <<< word_overrun format=sass arch=sm80 kernel=probe args=2 shared=0 expect=error
 LDC R0, c[0x0][0x160]
