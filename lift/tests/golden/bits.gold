@@ -154,3 +154,14 @@ mov.b32 %r6, %t4;
 ld.param.u64 %wide, [arg0+0];
 tex.2d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4, %r5}];
 mov.b32 %r7, %t2;
+
+<<< scoreboard_between_fetch_and_consumer format=sass arch=sm80 kernel=probe args=8 shared=0 expect=body
+TLD.SCR.LZ RZ, R7, R4, 0x0, 0x58, 1D, 0x1
+DEPBAR.LE SB5, 0x1
+IADD3 R6, R7, 0x1, RZ
+>>>
+ld.param.u64 %wide, [arg0+0];
+tex.1d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4}];
+mov.b32 %r7, %t1;
+add.u32 %tmp, %r7, 1;
+add.u32 %r6, %tmp, 0;

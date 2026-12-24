@@ -443,9 +443,18 @@ impl Emitter<'_> {
         let sign = if s.contains(".U32") { "u32" } else { "s32" };
         match root {
             "NOP" | "BSSY" | "BSYNC" | "YIELD" => (),
+            // SM80 ptxas uses SB5 to schedule ordinary register results.
+            // PTX consumers already depend on those results. Keep the async
+            // copy scoreboard and any extra wait-mask operands unsupported.
+            "DEPBAR" if op == "DEPBAR.LE" && matches!(x, ["SB5", _]) => {
+                pass((0..64).contains(&num(x[1])?), "DEPBAR threshold")?;
+            }
             // BREAK removes lanes from a BSSY reconvergence set. Control
             // transfers are explicit BRA/EXIT instructions in this listing.
-            "BREAK" if op == "BREAK" && matches!(x, ["B0" | "B1" | "B2" | "B3" | "B4" | "B5"]) => {
+            "BREAK"
+                if op == "BREAK"
+                    && matches!(x, ["B0" | "B1" | "B2" | "B3" | "B4" | "B5" | "B6"]) =>
+            {
                 ()
             }
             "EXIT" => {
@@ -1471,8 +1480,29 @@ mod tests {
     }
 
     #[test]
+    fn scoreboard_wait_checks_operands() {
+        for count in ["0x0", "0x1", "0x3f"] {
+            assert_eq!(
+                single(&format!("DEPBAR.LE SB5, {count}")).unwrap(),
+                single("NOP").unwrap()
+            );
+        }
+        for op in [
+            "DEPBAR.LE SB0, 0x1",
+            "DEPBAR.LE SB5, 0x40",
+            "DEPBAR.LE SB5, -1",
+            "DEPBAR.LE SB5, 0x1, {4}",
+            "DEPBAR SB5, 0x1",
+            "LDGDEPBAR",
+        ] {
+            assert!(single(op).is_err(), "{op}");
+        }
+    }
+
+    #[test]
     fn break_requires_barrier_register() {
         assert!(single("@P0 BREAK B1").is_ok());
+        assert!(single("@!P0 BREAK B6").is_ok());
         assert!(single("BREAK R1").is_err());
     }
 
