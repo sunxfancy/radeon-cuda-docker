@@ -18,6 +18,7 @@ docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1
 
 | 应用 | 模型与框架 | 实际跑通的流程 |
 | --- | --- | --- |
+| 语音识别 | [Whisper Base](tests/integration/pytorch/torch_ssui.py) · PyTorch 2.9.1 / Transformers | 在 R9700 上启用 `RCD_PROFILE=cudnn` 和 `RCD_EXPERIMENTAL_SM90=1`，解码器通过 GPU gather 读取词嵌入。英文样本的 9 个输出 token 与 CPU 逐个一致。 |
 | 大语言模型 | [Qwen2.5-0.5B-Instruct](docs/native-sdpa.cn.md) · PyTorch + Transformers | 原生 `model.generate()`、KV Cache 单 Token 解码、FP16/BF16 注意力前向与反向、短程 SGD 训练 |
 | 文生图 | [Stable Diffusion 1.5 / DreamShaper 8](docs/reference.cn.md#cudnn-后端图测试程序与-stable-diffusion)、[SDXL Base 1.0](tests/integration/pytorch/torch_sdxl.py) · Diffusers | 从提示词到成图，执行文本编码、UNet 去噪和 VAE 解码 |
 | 图像分类 | ResNet18、MobileNetV2、SqueezeNet 1.1 · PyTorch 2.6 / torchvision | 预训练模型推理，与 CPU 对比分类分数和首选类别 |
@@ -25,6 +26,8 @@ docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1
 | 跨框架推理 | ResNet18 · ONNX Runtime 1.21 | 关闭图优化和 CPU 回退，全部 49 个节点事件均使用 CUDA Execution Provider |
 | 推理引擎 | MNIST、ResNet18 · TensorRT 10.8 | MNIST 验证 10,000 张图像。ResNet18 拆成两个引擎，在 GPU 上传递中间结果 |
 | 手写数字识别与重建 | PyTorch MLP、Keras MLP / CNN / 自编码器 | 在 MNIST 测试集上运行分类或图像重建，与 CPU 结果对照 |
+
+**Windows 原生 ROCm 对照测试。** SSUI 使用 PyTorch 2.9.1 和 ROCm 7.2.1 在 R9700 上运行 CosyVoice2-0.5B。LLM、Flow 和 HiFT 声码器均在 GPU 上执行，ONNX 语音分词器使用 CPU。中文文本在 26.57 秒内合成为 9.32 秒的 24 kHz WAV。Docker 内的完整语音合成仍待验证。
 
 [实测数据与测试条件](docs/benchmarks.cn.md) · [完整实验记录](docs/reference.cn.md) · [失败实验与设计取舍](docs/lessons.cn.md)
 

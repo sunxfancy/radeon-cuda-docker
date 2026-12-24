@@ -18,6 +18,7 @@ These runs used **Windows, WSL2 and Docker Desktop**. The project is experimenta
 
 | Application | Models and frameworks | What ran |
 | --- | --- | --- |
+| Speech recognition | [Whisper Base](tests/integration/pytorch/torch_ssui.py) · PyTorch 2.9.1 / Transformers | On the R9700 with `RCD_PROFILE=cudnn` and `RCD_EXPERIMENTAL_SM90=1`, the decoder used GPU gather for token embeddings. All nine output tokens matched CPU on the English speech sample. |
 | Language generation and training | [Qwen2.5-0.5B-Instruct](docs/native-sdpa.md) · PyTorch and Transformers | Native `model.generate()`, single-token decoding with a KV cache, FP16/BF16 attention forward and backward, and short SGD runs |
 | Text to image | [Stable Diffusion 1.5 / DreamShaper 8](docs/reference.md#cudnn-backend-graph-probes-and-stable-diffusion), [SDXL Base 1.0](tests/integration/pytorch/torch_sdxl.py) · Diffusers | Prompt encoding, UNet denoising and VAE decoding to an image |
 | Image classification | ResNet18, MobileNetV2, SqueezeNet 1.1 · PyTorch 2.6 / torchvision | Pretrained inference with logits and top-1 predictions compared to CPU |
@@ -25,6 +26,8 @@ These runs used **Windows, WSL2 and Docker Desktop**. The project is experimenta
 | ONNX inference | ResNet18 · ONNX Runtime 1.21 | All 49 profiled node events used the CUDA Execution Provider with graph optimization and CPU fallback disabled |
 | Inference engines | MNIST, ResNet18 · TensorRT 10.8 | Tested 10,000 MNIST images. Two engines ran ResNet18 with an intermediate buffer on the GPU |
 | Digit recognition and reconstruction | PyTorch MLP, Keras MLP / CNN / autoencoder | Classification and reconstruction on the MNIST test set with CPU comparisons |
+
+**Native Windows ROCm reference.** SSUI ran CosyVoice2-0.5B on the R9700 with PyTorch 2.9.1 and ROCm 7.2.1. The LLM, flow model and HiFT vocoder ran on GPU, with the ONNX speech tokenizer on CPU. Chinese text produced a 9.32-second, 24 kHz WAV in 26.57 seconds. Full synthesis in Docker remains unverified.
 
 [Benchmarks and conditions](docs/benchmarks.md) · [Experiment log](docs/reference.md) · [Failed experiments and design decisions](docs/lessons.md)
 
