@@ -92,7 +92,7 @@ try {
                 if ($LASTEXITCODE) {throw 'Package check failed'}
                 return
             }
-            $archive="bundle-$([guid]::NewGuid()).tar"
+            $archive="bundle-$([guid]::NewGuid()).tar.gz"
             try {
                 wsl -d Ubuntu -e python3 -B installer/prepare.py wsl2 --archive $archive
                 if ($LASTEXITCODE) {throw 'Dependency staging failed'}

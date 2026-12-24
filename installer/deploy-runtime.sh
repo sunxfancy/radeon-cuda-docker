@@ -25,7 +25,10 @@ cd "$1"
 if [ "${2:-}" = package ]; then
     # Unpack next to the old version, then swap directories.
     next=$(mktemp -d "$root/.package.XXXXXXXX")
-    tar -xf "$3" -C "$next"
+    case "$3" in
+        *.tar.gz) tar -xzf "$3" -C "$next" ;;
+        *) tar -xf "$3" -C "$next" ;;
+    esac
     chmod -R go-w,u-s,g-s "$next"
     chmod 755 "$next" "$next/runtime" "$next"/hook/bin/*
     cp "$next/runtime" "$root/runtime.next"

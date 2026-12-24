@@ -163,7 +163,9 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)/'bundle'
             prepare(dst,info,files)
-            with tarfile.open(args.archive,'x') as tar:
+            # Keep the Windows transfer smaller than the installed ROCm tree.
+            opts = {'mode':'x:gz', 'compresslevel':1} if args.archive.name.endswith('.tar.gz') else {'mode':'x'}
+            with tarfile.open(args.archive, **opts) as tar:
                 tar.add(dst,arcname='.')
     else:
         prepare(args.output,info,files)
