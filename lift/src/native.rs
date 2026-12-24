@@ -571,7 +571,7 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
         return Err(format!("cuobjdump {}: {}", dump.status, String::from_utf8_lossy(&dump.stderr).chars().take(320).collect::<String>()));
     }
     let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
-    let smem = section(".nv.shared").map_or(0, |s| s.size());
+    let smem = section(".nv.shared").map(|s| s.size());
     let mut table = None;
     if text.contains("LDG.E.CONSTANT") {
         use object::ObjectSymbol;

@@ -346,7 +346,14 @@ impl Emitter<'_> {
             "BRA" => {
                 let dst = num(get(x.len() - 1)?)?;
                 if dst != pc {
-                    if x.len() == 2 && x[0] != "~URZ" {
+                    if matches!(s, "BRA.DIV" | "BRA.CONV") {
+                        let mask = v!(0);
+                        let cmp = if s == "BRA.CONV" { "eq" } else { "ne" };
+                        line!("activemask.b32 %tmp");
+                        line!("and.b32 %tmp, %tmp, {mask}");
+                        line!("setp.{cmp}.u32 %cond, %tmp, {mask}");
+                        line!("@%cond bra L{dst}")
+                    } else if x.len() == 2 && x[0] != "~URZ" {
                         line!("@{} bra L{dst}", pred(x[0])?)
                     } else {
                         line!("bra L{dst}")
@@ -621,7 +628,9 @@ impl Emitter<'_> {
                 if j == 2 {
                     line!("setp.lt.u32 {}, %carry, %tmp", r!(1))
                 }
-                line!("mov.b32 {}, %carry", r!(0))
+                if !matches!(get(0)?, "RZ" | "URZ") {
+                    line!("mov.b32 {}, %carry", r!(0))
+                }
             }
             "SHF" => {
                 let (a, b, c) = (v!(1), v!(2), v!(3));
@@ -886,6 +895,13 @@ impl Emitter<'_> {
                 let rnd = if s.ends_with(".RP") { "rp" } else { "rn" };
                 line!("cvt.{rnd}.f32.{ty} {}, {}", r!(0), v!(1))
             }
+            "F2I" if s == "F2I.U64.F16.TRUNC" => {
+                let src = v!(1);
+                line!("mov.b32 {{%ha, %hb}}, {src}");
+                line!("cvt.f32.f16 %tmp, %ha");
+                line!("cvt.rzi.u64.f32 %wide, %tmp");
+                line!("mov.b64 {}, %wide", pair(get(0)?)?)
+            }
             "F2I" => {
                 if s.contains("64") {
                     let ty = if s.contains("U64") { "u64" } else { "s64" };
@@ -965,17 +981,18 @@ impl Emitter<'_> {
                 line!("atom.global.add.u32 {}, [%wide], {}", r!(1), v!(3))
             }
             "BAR" => line!("bar.sync {}", v!(0)),
-            "WARPSYNC" => line!("bar.warp.sync 0xffffffff"),
+            "WARPSYNC" => line!("bar.warp.sync {}", v!(0)),
             "MEMBAR" => line!("membar.{}", if s.ends_with("CTA") { "cta" } else { "gl" }),
             "VOTE" | "VOTEU" => {
                 let q = pred(get(x.len() - 1)?)?;
+                line!("activemask.b32 %tmp");
                 if x.len() == 3 {
-                    line!("vote.sync.ballot.b32 {}, {q}, 0xffffffff", r!(0))
+                    line!("vote.sync.ballot.b32 {}, {q}, %tmp", r!(0))
                 }
                 let dst = get(x.len() - 2)?;
                 if !dst.ends_with('T') {
                     line!(
-                        "vote.sync.{}.pred {}, {q}, 0xffffffff",
+                        "vote.sync.{}.pred {}, {q}, %tmp",
                         if s.ends_with("ALL") { "all" } else { "any" },
                         reg(dst)?
                     )
@@ -1005,7 +1022,7 @@ pub fn lower(
     info: &[u8],
     bank: &[u8],
     code: Option<&[u8]>,
-    smem: u64,
+    smem: Option<u64>,
     table: Option<(u64, &[u8])>,
 ) -> Res<String> {
     pass(
@@ -1067,7 +1084,11 @@ pub fn lower(
             e.returns.push(pc + 16);
             labels.insert(pc + 16);
         }
-        if text.contains("BRA ") || text.contains("BRA.DIV ") || text.contains("CALL.REL") {
+        if text.contains("BRA ")
+            || text.contains("BRA.CONV ")
+            || text.contains("BRA.DIV ")
+            || text.contains("CALL.REL")
+        {
             labels.insert(num(text.split_whitespace().last().ok_or("target")?)?);
         }
         if let Some((_, tail)) = text.split_once("BRX ") {
@@ -1163,8 +1184,13 @@ pub fn lower(
         .map(|(i, a)| format!(".param .align {} .b8 arg{i}[{}]", a.align, a.size))
         .collect::<Vec<_>>()
         .join(", ");
+    let dynamic = if e.shared && smem == Some(0) {
+        ".extern .shared .align 16 .b8 dynamic_shared[];\n"
+    } else {
+        ""
+    };
     let mut out = format!(
-        ".version 7.1\n.target sm_80\n.address_size 64\n.visible .entry {name}({args})\n{{\n"
+        ".version 7.1\n.target sm_80\n.address_size 64\n{dynamic}.visible .entry {name}({args})\n{{\n"
     );
     for (ty, names) in [
         ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase"),
@@ -1180,12 +1206,16 @@ pub fn lower(
         writeln!(out, ".local .align 16 .b8 frame[{}];\n.reg .b32 %stacktop;\nmov.u32 %stacktop, frame;\nadd.u32 %stacktop, %stacktop, {};", e.frame, e.frame).unwrap();
     }
     if e.shared {
-        pass(smem > 0, "missing shared storage")?;
-        writeln!(
-            out,
-            ".shared .align 16 .b8 scratch[{smem}];\nmov.u32 %smem, scratch;"
-        )
-        .unwrap()
+        let size = smem.ok_or("missing shared storage")?;
+        if size == 0 {
+            out.push_str("mov.u32 %smem, dynamic_shared;\n");
+        } else {
+            writeln!(
+                out,
+                ".shared .align 16 .b8 scratch[{size}];\nmov.u32 %smem, scratch;"
+            )
+            .unwrap()
+        }
     }
     if e.local {
         out.push_str(".local .align 16 .b8 params[4096];\nmov.u32 %localbase, params;\n");
@@ -1222,7 +1252,8 @@ mod tests {
         let code = section(".text.store_tid");
         let meta = section(".nv.info.store_tid");
         let listing = include_str!("../../examples/store_tid.sass");
-        let compile = |words: &[u8]| lower("store_tid", listing, meta, &[], Some(words), 0, None);
+        let compile =
+            |words: &[u8]| lower("store_tid", listing, meta, &[], Some(words), None, None);
         let ptx = compile(code).unwrap();
         assert!(ptx.contains("st.global.u32"));
         assert!(ptx.contains("%tid.x"));
@@ -1235,7 +1266,16 @@ mod tests {
     fn single(text: &str) -> Res<String> {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
-        lower("probe", &listing, &[], &[], Some(&[0; 16]), 0, None)
+        lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn dynamic_shared_uses_launch_allocation() {
+        let listing = "/*0000*/ LDS R2, [R3] ; /* 0x0 */\n/* 0x0 */\n";
+        let ptx = lower("probe", listing, &[], &[], Some(&[0; 16]), Some(0), None).unwrap();
+        assert!(ptx.contains(".extern .shared .align 16 .b8 dynamic_shared[];"));
+        assert!(ptx.contains("mov.u32 %smem, dynamic_shared;"));
+        assert!(lower("probe", listing, &[], &[], Some(&[0; 16]), None, None).is_err());
     }
 
     #[test]

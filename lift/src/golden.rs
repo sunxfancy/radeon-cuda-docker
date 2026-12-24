@@ -136,7 +136,7 @@ fn instructions(input: &str, h: &Header<'_>) -> String {
         &metadata(&h.args),
         &[],
         Some(&code),
-        h.shared,
+        (h.shared != 0).then_some(h.shared),
         None,
     );
     if h.expect == "error" {
