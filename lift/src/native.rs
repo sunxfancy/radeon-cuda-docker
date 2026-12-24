@@ -574,8 +574,8 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     }
     let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
     let smem = section(".nv.shared").map(|s| s.size());
-    let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") {
-        Some(banks::read(&elf)?)
+    let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") || text.contains(".SCR.") {
+        Some(banks::read(&elf, name)?)
     } else { None };
     listing::lower(
         name,

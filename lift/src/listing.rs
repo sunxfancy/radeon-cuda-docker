@@ -111,6 +111,7 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
 }
 struct Emitter<'a> {
     banks: Option<&'a super::banks::Banks>,
+    textures: std::collections::BTreeSet<String>,
     used_symbols: std::collections::BTreeSet<usize>,
     args: Vec<Arg>,
     bank: &'a [u8],
@@ -344,6 +345,81 @@ impl Emitter<'_> {
             }
         }
     }
+    fn texture(&mut self, op: &str, x: &[&str]) -> Res<()> {
+        let sample = op == "TEX.SCR.LL";
+        let dim_pos = x
+            .iter()
+            .position(|s| matches!(*s, "1D" | "2D" | "3D"))
+            .ok_or("texture dimension")?;
+        let dim = x[dim_pos];
+        let second = sample || dim != "1D";
+        pass(dim_pos == if second { 6 } else { 5 }, "texture operands")?;
+        pass(num(x[dim_pos - 2])? == 0, "texture header bank")?;
+        let header = num(x[dim_pos - 1])?;
+        pass((0..=0xffff).contains(&header), "texture header index")?;
+        let offset = header * 4;
+        let mask = match &x[dim_pos + 1..] {
+            [] => 15,
+            [m] => num(m)?,
+            _ => return Err("texture suffix".into()),
+        };
+        pass((1..=15).contains(&mask), "texture mask")?;
+        let binding = if let Some(sym) = self.banks.and_then(|b| b.textures.get(&offset)) {
+            self.textures.insert(sym.clone());
+            sym.clone()
+        } else {
+            pass(
+                self.args
+                    .iter()
+                    .any(|a| a.start == offset - 352 && a.size == 8),
+                "unresolved texture binding",
+            )?;
+            self.constant(&format!("c[0][{offset:#x}]"), "u64")?
+        };
+        let mut coords = vec![reg(x[2])?];
+        if dim != "1D" {
+            coords.push(if sample || dim == "3D" {
+                next(x[2], 1)?
+            } else {
+                reg(x[3])?
+            });
+        }
+        if dim == "3D" {
+            // PTX uses a four-register tuple for three coordinates.
+            coords.extend([reg(x[3])?, reg(x[3])?]);
+        }
+        let (modifier, ty, lod) = if sample {
+            (
+                ".level",
+                "f32",
+                format!(", {}", next(x[3], if dim == "3D" { 1 } else { 0 })?),
+            )
+        } else {
+            ("", "s32", String::new())
+        };
+        let vals = [self.temp(), self.temp(), self.temp(), self.temp()];
+        self.line(format!(
+            "tex{modifier}.{}.v4.f32.{ty} {{{}}}, [{binding}, {{{}}}]{lod}",
+            dim.to_ascii_lowercase(),
+            vals.join(", "),
+            coords.join(", ")
+        ));
+        // SASS packs enabled channels into the second destination pair first.
+        for (index, value) in vals
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask & (1 << i) != 0)
+            .map(|(_, v)| v)
+            .enumerate()
+        {
+            let dst = next(x[if index < 2 { 1 } else { 0 }], (index % 2) as i64)?;
+            if dst != "0" {
+                self.line(format!("mov.b32 {dst}, {value}"));
+            }
+        }
+        Ok(())
+    }
+
     fn op(&mut self, pc: i64, op: &str, x: &[&str]) -> Res<()> {
         let get = |i: usize| x.get(i).copied().ok_or_else(|| format!("operand {i}"));
         macro_rules! r {
@@ -954,8 +1030,12 @@ impl Emitter<'_> {
                 let ftz = if s.contains(".FTZ") { ".ftz" } else { "" };
                 line!("cvt.{rnd}{ftz}.{sign}.f32 {}, {}", r!(0), f!(1))
             }
+            "TEX" | "TLD" if matches!(s, "TEX.SCR.LL" | "TLD.SCR.LZ") => self.texture(s, x)?,
             "MUFU" => {
                 let op = match s {
+                    "MUFU.SQRT" => "sqrt.approx.ftz",
+                    "MUFU.LG2" => "lg2.approx.ftz",
+                    "MUFU.TANH" => "tanh.approx",
                     "MUFU.EX2" => "ex2.approx.ftz",
                     "MUFU.RCP" => "rcp.approx.ftz",
                     "MUFU.RSQ" => "rsqrt.approx.ftz",
@@ -1077,6 +1157,7 @@ pub fn lower(
     )?;
     let mut e = Emitter {
         banks,
+        textures: Default::default(),
         used_symbols: Default::default(),
         args: params(info)?,
         bank,
@@ -1288,9 +1369,12 @@ pub fn lower(
     } else {
         ""
     };
-    let globals = banks
+    let mut globals = banks
         .map(|b| b.declarations(&e.used_symbols))
         .unwrap_or_default();
+    for tex in &e.textures {
+        writeln!(globals, ".global .texref {tex};").unwrap();
+    }
     let mut out = format!(
         ".version 7.1\n.target sm_80\n.address_size 64\n{globals}{dynamic}.visible .entry {name}({args})\n{{\n"
     );

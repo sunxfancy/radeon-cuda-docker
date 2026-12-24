@@ -132,3 +132,25 @@ add.u32 %tmp, %r1, 4294967288;
 add.u32 %r1, %tmp, 0;
 add.u32 %ptr, %r1, 0;
 st.local.u32 [%ptr+0], %r4;
+
+<<< mufu_sqrt_log_tanh format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MUFU.SQRT R0, R1
+MUFU.LG2 R1, R2
+MUFU.TANH R2, R3
+>>>
+sqrt.approx.ftz.f32 %r0, %r1;
+lg2.approx.ftz.f32 %r1, %r2;
+tanh.approx.f32 %r2, %r3;
+
+<<< texture_object_channel_mask format=sass arch=sm80 kernel=probe args=8 shared=0 expect=body
+TEX.SCR.LL R6, R4, R4, R6, 0x0, 0x58, 3D, 0xd
+TLD.SCR.LZ RZ, R7, R4, R5, 0x0, 0x58, 2D, 0x2
+>>>
+ld.param.u64 %wide, [arg0+0];
+tex.level.3d.v4.f32.f32 {%t1, %t2, %t3, %t4}, [%wide, {%r4, %r5, %r6, %r6}], %r7;
+mov.b32 %r4, %t1;
+mov.b32 %r5, %t3;
+mov.b32 %r6, %t4;
+ld.param.u64 %wide, [arg0+0];
+tex.2d.v4.f32.s32 {%t1, %t2, %t3, %t4}, [%wide, {%r4, %r5}];
+mov.b32 %r7, %t2;

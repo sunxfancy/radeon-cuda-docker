@@ -14,15 +14,43 @@ struct Symbol {
 }
 
 pub(super) struct Banks {
+    pub(super) textures: BTreeMap<i64, String>,
     symbols: Vec<Symbol>,
     pointers: BTreeMap<u64, (usize, u64)>,
 }
 
-pub(super) fn read(elf: &object::File<'_>) -> Result<Banks, String> {
+pub(super) fn read(elf: &object::File<'_>, kernel: &str) -> Result<Banks, String> {
     let mut banks = Banks {
+        textures: BTreeMap::new(),
         symbols: Vec::new(),
         pointers: BTreeMap::new(),
     };
+    if let Some(rel) = elf.section_by_name(&format!(".rel.nv.constant0.{kernel}")) {
+        let mut records = rel.data().map_err(|e| e.to_string())?.chunks_exact(16);
+        for record in &mut records {
+            // ELF64_Rel with R_CUDA_TEX_HEADER_INDEX.
+            if u32::from_le_bytes(record[8..12].try_into().unwrap()) != 6 {
+                continue;
+            }
+            let slot = i64::from_le_bytes(record[..8].try_into().unwrap());
+            let idx = u32::from_le_bytes(record[12..].try_into().unwrap());
+            let sym = elf
+                .symbol_by_index(object::SymbolIndex(idx as usize))
+                .map_err(|e| e.to_string())?;
+            let name = sym.name().map_err(|e| e.to_string())?;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+            {
+                return Err("invalid texture symbol".into());
+            }
+            banks.textures.insert(slot, name.into());
+        }
+        if !records.remainder().is_empty() {
+            return Err("partial texture relocation".into());
+        }
+    }
     let mut indices = BTreeMap::new();
     for sym in elf
         .symbols()
@@ -250,6 +278,7 @@ mod tests {
     #[test]
     fn relocated_pointer_slices_respect_addend_and_slot_bounds() {
         let banks = Banks {
+            textures: BTreeMap::new(),
             symbols: vec![Symbol {
                 name: "array".into(),
                 start: 0,
@@ -286,6 +315,7 @@ mod tests {
             initial: Vec::new(),
         });
         let banks = Banks {
+            textures: BTreeMap::new(),
             symbols: symbols.into(),
             pointers: BTreeMap::new(),
         };

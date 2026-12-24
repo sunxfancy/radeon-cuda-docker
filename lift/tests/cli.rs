@@ -168,3 +168,50 @@ fn relocated_global_and_indexed_constant_survive_roundtrip() {
     fs::write(&recovered, text).unwrap();
     assemble(&recovered, &dir.path().join("roundtrip.cubin"));
 }
+
+#[test]
+#[ignore = "requires ptxas and cuobjdump on PATH"]
+fn texture_relocations_are_scoped_to_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("textures.ptx");
+    let cubin = dir.path().join("textures.cubin");
+    let mut module = String::from(".version 7.1\n.target sm_80\n.address_size 64\n");
+    for name in ["left", "right"] {
+        module.push_str(&format!(
+            r#"
+.global .texref {name};
+.visible .entry read_{name}(.param .u64 output, .param .s32 coord) {{
+    .reg .b32 x, a, b, c, d;
+    .reg .u64 p;
+    ld.param.u64 p, [output];
+    ld.param.s32 x, [coord];
+    tex.1d.v4.f32.s32 {{a,b,c,d}}, [{name}, {{x}}];
+    st.global.v4.b32 [p], {{a,b,c,d}};
+    ret;
+}}
+"#
+        ));
+    }
+    fs::write(&src, module).unwrap();
+    let result = Command::new("ptxas")
+        .arg("-arch=sm_80")
+        .arg(src)
+        .arg("-o")
+        .arg(&cubin)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    for (name, other) in [("left", "right"), ("right", "left")] {
+        let result = Command::new(TOOL)
+            .arg("--ptx")
+            .arg(&cubin)
+            .arg(format!("read_{name}"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.contains(&format!(".global .texref {name};")));
+        assert!(text.contains(&format!("[{name}, {{")));
+        assert!(!text.contains(other));
+    }
+}
