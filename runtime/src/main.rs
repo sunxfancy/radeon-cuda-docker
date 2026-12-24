@@ -6,9 +6,6 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const ROOT: &str = "/var/lib/docker/radeon-cuda";
-#[cfg(target_arch = "aarch64")]
-const LOADER: &str = "/rcd/noble/ld-linux-aarch64.so.1";
-#[cfg(not(target_arch = "aarch64"))]
 const LOADER: &str = "/rcd/noble/ld-linux-x86-64.so.2";
 const LIBS:&str="/dnn/opt/rocm-7.2.1/lib:/blas/opt/rocm-7.2.1/lib:/aot/lib:/hook:/rcd/zluda:/rcd/opt/rocm-7.2.1/lib:/rcd/opt/rocm/lib:/usr/lib/wsl/lib:/rcd/deps:/usr/local/cuda/lib64:/opt/conda/lib";
 const TORCH26_PRELOAD:&str="/hook/register.so:/rcd/zluda/libcublasLt.so.12:/rcd/zluda/libcublas.so.12:/opt/conda/lib/python3.11/site-packages/torch/lib/libc10.so:/hook/torch-router.so:/aot/lib/flash.so:/hook/graph.so:/dnn/opt/rocm-7.2.1/lib/librocrand.so.1:/hook/dnn.so:/rcd/zluda/libcudnn.so.9";

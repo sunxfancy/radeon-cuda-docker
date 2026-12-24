@@ -4,7 +4,7 @@
 
 建议先跑两个小内核。它们不需要模型权重，也不需要在宿主机安装 PyTorch 或 CUDA Toolkit。请单独安装 Runtime，再使用**源码仓库**运行示例。所有命令均在仓库根目录执行，也就是本文件的上一级目录。
 
-实测环境为 x86-64、R9700、Windows PowerShell 7、Docker Desktop Linux 容器和 WSL2 Ubuntu。宿主机需要 Python 3.11+ 和 Docker CLI。探针使用 Linux 的 `cc`，可在 Ubuntu 中安装 `build-essential`。Windows 启动器会调用 `wsl.exe -d Ubuntu`，请把仓库放在共享的 Windows 磁盘上。原生 Linux 使用本机 `cc`，必要时将命令中的 `python` 换成 `python3`。本文不覆盖 ARM64。
+实测环境为 x86-64、R9700、Windows PowerShell 7、Docker Desktop Linux 容器和 WSL2 Ubuntu。宿主机需要 Python 3.11+ 和 Docker CLI。探针使用 Linux 的 `cc`，可在 Ubuntu 中安装 `build-essential`。Windows 启动器会调用 `wsl.exe -d Ubuntu`，请把仓库放在共享的 Windows 磁盘上。原生 Linux 使用本机 `cc`，必要时将命令中的 `python` 换成 `python3`。
 
 ## 1. 检查注册并运行 PTX
 

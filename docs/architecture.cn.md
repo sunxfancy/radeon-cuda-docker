@@ -34,7 +34,7 @@ flowchart TD
 ## 1. 从安装包到容器进程
 
 1. **构建。** `tools/build.sh` 构建两个采用 musl 的 Rust 可执行文件，CMake 编译 Linux 动态库。`tools/assemble.py` 检查 ELF 架构并挑选发布文件。`link-only/` 下的占位库仅在链接时记录依赖名称，应用运行时必须有真实的后端库。
-2. **安装。** `installer/prepare.py` 校验平台、CPU 和包内文件摘要，再准备依赖。x86-64 在线包在安装时下载锁定的归档。ARM64 组件包需要外部依赖目录。Windows 通过 PowerShell 和 Ubuntu WSL2 把 Linux 文件部署到 Docker Desktop；原生 Linux 使用系统 Docker 守护进程。安装器注册具名 Runtime，保留原来的默认 Runtime。
+2. **安装。** `installer/prepare.py` 校验平台、CPU 和包内文件摘要，再准备依赖。x86-64 安装包内置锁定的依赖归档。Windows 通过 PowerShell 和 Ubuntu WSL2 把 Linux 文件部署到 Docker Desktop；原生 Linux 使用系统 Docker 守护进程。安装器注册具名 Runtime，保留原来的默认 Runtime。
 3. **创建。** Docker 提供 OCI bundle。`runtime/src/main.rs` 识别带显式 bundle 路径的 `create` 或 `run`，读取其中的 `config.json`，调整设备、挂载、环境变量和部分启动参数。它先写权限受限的临时文件，再以重命名替换原配置，最后用原始参数执行 `/usr/bin/runc`。其他命令直接转交。包装器不连接 Docker Socket，也不扫描镜像层。
 4. **执行。** 容器内的动态加载器解析库依赖。此时 Rust 包装器已交出控制权，每次发射内核都无需再调用 Docker。镜像层保持原样，进程则可以看到新增的文件和设备。
 

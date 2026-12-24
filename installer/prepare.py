@@ -49,7 +49,7 @@ def verify(path, cpu):
     """Raise ValueError unless path is a 64-bit ELF file for the given CPU."""
     with path.open('rb') as f:
         header = f.read(20)
-    if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != {'aarch64':183,'x86_64':62}[cpu]:
+    if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 62:
         raise ValueError(f'Expected {cpu} ELF: {path}')
 
 
@@ -125,7 +125,7 @@ def prepare(dst, info, files, system, local):
     check_deps(dst,info['cpu'])
 
 
-def main(staging):
+def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('system',choices=['linux','wsl2'],help='target Docker environment')
     parser.add_argument('--deps-dir',type=Path,help='trusted prepared dependency tree')
@@ -139,7 +139,7 @@ def main(staging):
     if lock_digest is not None and sha(ROOT/'tools/packages/runtime.lock.json') != lock_digest:
         sys.exit('Runtime dependency lock differs from the packaged build')
     cpu = info['cpu']
-    if cpu != platform.machine() or args.system not in info['platforms']:
+    if cpu != 'x86_64' or cpu != platform.machine() or args.system not in info['platforms']:
         sys.exit(f"Package requires Linux or WSL2 on {cpu}")
     for name,expected in info['sha256'].items():
         path = ROOT/'payload'/name
@@ -154,17 +154,9 @@ def main(staging):
     if local is not None:
         if not local.is_dir():
             sys.exit(f'Missing dependency directory: {local}')
-        loader = 'ld-linux-aarch64.so.1' if cpu=='aarch64' else 'ld-linux-x86-64.so.2'
+        loader = 'ld-linux-x86-64.so.2'
         verify(local/'rcd/noble'/loader,cpu)
         check_deps(local,cpu)
-    elif cpu=='aarch64':
-        archive = ROOT/'cache/arm64-deps.tar.gz'
-        if not archive.is_file() or sha(archive) != info.get('arm64_dependencies_sha256'):
-            sys.exit('Missing or corrupt bundled ARM64 dependencies')
-        if not args.check:
-            with tarfile.open(archive) as bundle:
-                bundle.extractall(staging, filter='data')
-            local = staging
     else:
         if not info['bundled_dependencies']:
             sys.exit('Missing bundled x86_64 dependencies. Use a complete package or --deps-dir.')
@@ -186,5 +178,4 @@ def main(staging):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as tmp:
-        main(Path(tmp))
+    main()

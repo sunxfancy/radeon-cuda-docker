@@ -8,8 +8,7 @@ if grep -qi microsoft /proc/sys/kernel/osrelease && [[ " $* " != *" --help "* ]]
 fi
 case $(uname -sm) in
     'Linux x86_64') arch=x86_64; sha='@SHA256_x86_64@'; parts=@PARTS_x86_64@ ;;
-    'Linux aarch64') arch=arm64; sha='@SHA256_arm64@'; parts=@PARTS_arm64@ ;;
-    *) echo 'Expected Linux x86_64 or aarch64' >&2; exit 1 ;;
+    *) echo 'Expected Linux x86_64' >&2; exit 1 ;;
 esac
 [[ $sha =~ ^[a-f0-9]{64}$ ]] || { echo 'Download install-radeon-cuda.sh from GitHub Releases' >&2; exit 1; }
 name="radeon-cuda-docker-$version-$arch"

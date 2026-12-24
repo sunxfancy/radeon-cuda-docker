@@ -13,7 +13,7 @@ Build output goes to build/rcd and packages go to dist. Without options
 this makes a debug build for the CPU of the Linux system.
 
 .PARAMETER Arch
-Target CPU: x86_64, aarch64 (or arm64), or all. Default: the current CPU.
+Target CPU: x86_64. Default: the current CPU.
 
 .PARAMETER Release
 Build with optimizations.
@@ -43,13 +43,13 @@ WSL2 distribution used on Windows. Default: Ubuntu.
 ./tools/build.ps1 -Test
 
 .EXAMPLE
-./tools/build.ps1 -Arch all -Package -Test
+./tools/build.ps1 -Arch x86_64 -Package -Test
 
 .EXAMPLE
 ./tools/build.ps1 -Clean
 #>
 param(
-    [ValidateSet('all','x86_64','aarch64','arm64')][string]$Arch,
+    [ValidateSet('all','x86_64')][string]$Arch,
     [switch]$Release, [switch]$Test, [switch]$Package, [switch]$Offline,
     [switch]$BundleDeps, [switch]$Clean, [string]$Distro='Ubuntu'
 )

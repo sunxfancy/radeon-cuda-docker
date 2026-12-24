@@ -9,9 +9,7 @@ From the repository root, on Linux or in WSL:
     python3 tools/assemble.py CPU PROFILE TEST OFFLINE
     python3 tools/assemble.py x86_64 release yes no
 
-Needs Python 3.12+, CMake, Clang, a C/C++ compiler, curl and dpkg-deb. A
-different target CPU also needs its cross compiler, for example
-g++-aarch64-linux-gnu.
+Needs Python 3.12+, CMake, Clang, a C/C++ compiler, curl and dpkg-deb.
 
 Steps:
     1. Unpack the pinned CUDA, cuDNN, HIP and AOTriton headers into a
@@ -103,8 +101,8 @@ def build(cpu, profile, test, offline):
     for name, src in outputs.items():
         with src.open('rb') as f:
             ident = f.read(20)
-        # Bytes 18-19 of an ELF header hold the machine type: 183 ARM64, 62 x86-64.
-        if ident[:6] != b'\x7fELF\x02\x01' or int.from_bytes(ident[18:20],'little') != {'aarch64':183,'x86_64':62}[cpu]:
+        # Bytes 18-19 of an ELF header hold the machine type: 62 for x86-64.
+        if ident[:6] != b'\x7fELF\x02\x01' or int.from_bytes(ident[18:20],'little') != 62:
             raise ValueError(f'Wrong ELF architecture: {src}')
         target=dest/name
         target.parent.mkdir(parents=True,exist_ok=True)
@@ -117,7 +115,7 @@ def build(cpu, profile, test, offline):
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('cpu', choices=('x86_64','aarch64'), help='target CPU')
+    parser.add_argument('cpu', choices=('x86_64',), help='target CPU')
     parser.add_argument('profile', choices=('debug','release'), help='must match the Rust build')
     parser.add_argument('test', choices=('yes','no'), help='run CTest after building')
     parser.add_argument('offline', choices=('yes','no'), help='use only archives already in build/pack-cache')

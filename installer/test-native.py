@@ -22,7 +22,6 @@ does not show that the runtime works with a real Docker engine or GPU.
 import argparse
 import os
 import json
-import platform
 import subprocess
 import tempfile
 from pathlib import Path
@@ -32,7 +31,7 @@ argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescrip
 
 def fake_elf(label):
     """Return a file with just enough of an ELF header for the CPU check."""
-    machine = {"x86_64": 62, "aarch64": 183}[platform.machine()]
+    machine = 62
     return b"\x7fELF\x02\x01".ljust(18, b"\0") + machine.to_bytes(2, "little") + label
 
 

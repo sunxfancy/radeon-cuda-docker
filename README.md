@@ -54,7 +54,7 @@ CUDA API and instruction coverage is partial. Framework versions can also select
 
 ## Quick start
 
-[Install and register the runtime](docs/packages.md) first. We recommend x86-64 Windows with WSL2 and Docker Desktop. The installation guide covers native Linux and ARM64 limitations. Use only [trusted images and kernels](SECURITY.md).
+[Install and register the runtime](docs/packages.md) first. We recommend x86-64 Windows with WSL2 and Docker Desktop. The installation guide covers native Linux requirements. Use only [trusted images and kernels](SECURITY.md).
 
 **Start with the PTX example.** Run these commands from the repository root with Python 3.11+ on the host and `cc` in Linux or WSL Ubuntu. No model weights or CUDA Toolkit are required.
 
