@@ -72,6 +72,7 @@ struct Arg {
     start: i64,
     size: i64,
     align: i64,
+    shared_pointer: bool,
 }
 fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
     let mut args = Vec::new();
@@ -86,15 +87,22 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
         if h[1] == 23 {
             pass(n == 12, "kparam length")?;
             let offset = u16::from_le_bytes([body[6], body[7]]) as i64;
-            let size = (u32::from_le_bytes(body[8..].try_into().unwrap()) >> 18) as i64;
-            args.push((u16::from_le_bytes([body[4], body[5]]), offset, size))
+            let flags = u32::from_le_bytes(body[8..].try_into().unwrap());
+            let size = (flags >> 18) as i64;
+            let shared_pointer = size == 8 && (flags >> 8) & 15 == 2;
+            args.push((
+                u16::from_le_bytes([body[4], body[5]]),
+                offset,
+                size,
+                shared_pointer,
+            ))
         }
         data = &data[4 + n..];
     }
     args.sort_unstable();
     let mut pos = 0;
     let mut result = Vec::new();
-    for (i, (ord, start, size)) in args.into_iter().enumerate() {
+    for (i, (ord, start, size, shared_pointer)) in args.into_iter().enumerate() {
         pass(
             ord as usize == i && size > 0 && start + size <= 4096,
             "unsupported argument",
@@ -108,7 +116,12 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
                     .find(|a| (pos + a - 1) & !(a - 1) == start)
             })
             .ok_or("argument gap")?;
-        result.push(Arg { start, size, align });
+        result.push(Arg {
+            start,
+            size,
+            align,
+            shared_pointer,
+        });
         pos = start + size;
     }
     Ok(result)
@@ -808,6 +821,25 @@ impl Emitter<'_> {
                     line!("selp.b32 {}, {a}, {b}, {q}", r!(0))
                 }
             }
+            "BPT" if s == "BPT.TRAP" && matches!(x, ["0x1"]) => line!("trap"),
+            "MATCH" if s == "MATCH.ANY" && x.len() == 2 => {
+                let mask = self.temp();
+                line!("activemask.b32 {mask}");
+                line!("match.any.sync.b32 {}, {}, {mask}", r!(0), r!(1))
+            }
+            "I2IP" if matches!(s, "I2IP.U8.S32.SAT" | "I2IP.S8.S32.SAT") && x.len() == 4 => {
+                let ty = if s == "I2IP.U8.S32.SAT" { "u8" } else { "s8" };
+                line!(
+                    "cvt.pack.sat.{ty}.s32.b32 {}, {}, {}, {}",
+                    r!(0),
+                    r!(1),
+                    r!(2),
+                    r!(3)
+                )
+            }
+            "SGXT" if s == "SGXT.U32" && get(2)?.starts_with('R') => {
+                line!("bfe.u32 {}, {}, 0, {}", r!(0), r!(1), r!(2))
+            }
             "SGXT" if matches!(s, "SGXT" | "SGXT.U32") => {
                 let n = num(get(2)?)?;
                 pass((0..32).contains(&n), "SGXT immediate")?;
@@ -952,6 +984,15 @@ impl Emitter<'_> {
                     if isp {
                         let t = self.temp();
                         let source = get(idx)?;
+                        if let Some(base) = source.trim_start_matches('!').strip_suffix(".SIGN") {
+                            pass(base.starts_with('R'), "sign source register")?;
+                            line!("shr.s32 {t}, {}, 31", reg(base)?);
+                            if source.starts_with('!') {
+                                line!("not.b32 {t}, {t}");
+                            }
+                            data.push(t);
+                            continue;
+                        }
                         let (yes, no) = if source.starts_with('!') {
                             ("0", "0xffffffff")
                         } else {
@@ -1615,7 +1656,31 @@ impl Emitter<'_> {
                 self.addr64(get(2)?.trim_matches(['[', ']']).trim_end_matches(".64"))?;
                 line!("atom.global.add.u32 {}, [%wide], {}", r!(1), v!(3))
             }
-            "BAR" => line!("bar.sync {}", v!(0)),
+            "BAR"
+                if matches!(
+                    s,
+                    "BAR.RED.AND.DEFER_BLOCKING" | "BAR.RED.OR.DEFER_BLOCKING"
+                ) && x.len() == 2 =>
+            {
+                let kind = if s.starts_with("BAR.RED.AND.") {
+                    "and"
+                } else {
+                    "or"
+                };
+                let src = get(1)?;
+                let q = reg(src.trim_start_matches('!'))?;
+                let input = if src.starts_with('!') {
+                    line!("not.pred %negp, {q}");
+                    "%negp"
+                } else {
+                    &q
+                };
+                line!("bar.red.{kind}.pred %bar_result, {}, {input}", v!(0))
+            }
+            "B2R" if s == "B2R.RESULT" && matches!(x, ["RZ", _]) => {
+                line!("mov.pred {}, %bar_result", r!(1))
+            }
+            "BAR" if !s.starts_with("BAR.RED") => line!("bar.sync {}", v!(0)),
             "WARPSYNC" => line!("bar.warp.sync {}", v!(0)),
             "MEMBAR" => line!("membar.{}", if s.ends_with("CTA") { "cta" } else { "gl" }),
             "VOTE" | "VOTEU" => {
@@ -1925,6 +1990,30 @@ pub fn lower_with_callees(
         }
         let (op, operands) = op.split_once(' ').unwrap_or((op, ""));
         let x: Vec<_> = operands.split(',').map(str::trim).collect();
+        if op == "B2R.RESULT" {
+            let producer = ins[..idx]
+                .iter()
+                .rev()
+                .take_while(|(p, _, _)| !labels.contains(&(p + 16)))
+                .find(|(_, text, _)| {
+                    let mut words = text.split_whitespace();
+                    let first = words.next().unwrap_or("");
+                    let op = if first.starts_with('@') {
+                        words.next().unwrap_or("")
+                    } else {
+                        first
+                    };
+                    !matches!(op, "SEL" | "IADD3" | "NOP")
+                });
+            pass(
+                guard.is_empty()
+                    && producer.is_some_and(|(_, t, _)| {
+                        t.starts_with("BAR.RED.AND.DEFER_BLOCKING ")
+                            || t.starts_with("BAR.RED.OR.DEFER_BLOCKING ")
+                    }),
+                "unpaired barrier reduction result",
+            )?;
+        }
         // These ptxas waits immediately follow a synchronous uniform-register
         // transfer. Never drop a wait entered via another edge or in a copy pipeline.
         if op == "DEPBAR.LE" && !has_async_copy && !labels.contains(&pc) && idx > 0 {
@@ -2011,6 +2100,7 @@ pub fn lower_with_callees(
         .map(|(i, a)| format!(".param .align {} .b8 arg{i}[{}]", a.align, a.size))
         .collect::<Vec<_>>()
         .join(", ");
+    let smem = smem.or_else(|| e.args.iter().any(|arg| arg.shared_pointer).then_some(0));
     let dynamic = if e.shared && smem == Some(0) {
         ".extern .shared .align 16 .b8 dynamic_shared[];\n"
     } else {
@@ -2037,6 +2127,9 @@ pub fn lower_with_callees(
     }
     if !e.used_symbols.is_empty() {
         out.push_str(".reg .pred %sym_pred;\n.reg .b64 %symbol_addr, %sym_offset;\n.reg .b32 %sym_index, %sym_part, %sym_other;\n");
+    }
+    if e.body.contains("%bar_result") {
+        out.push_str(".reg .pred %bar_result;\n");
     }
     if e.body.contains("%tmp_p") {
         out.push_str(".reg .pred %tmp_p;\n");
@@ -2109,6 +2202,50 @@ mod tests {
         let listing =
             format!("/*0000*/ {text} ; /* 0x0000000000000000 */\n/* 0x0000000000000000 */\n");
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
+    }
+
+    #[test]
+    fn shared_pointer_metadata_distinguishes_global_pointers() {
+        for (space, shared) in [(2, true), (4, false)] {
+            let info = [
+                4,
+                23,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2,
+                0xf0 | space,
+                0x21,
+                0,
+            ];
+            assert_eq!(params(&info).unwrap()[0].shared_pointer, shared);
+        }
+        assert!(single("B2R.RESULT RZ, P0").is_err());
+    }
+
+    #[test]
+    fn scalar_and_warp_instruction_variants() {
+        for (op, expected) in [
+            ("BAR.RED.AND.DEFER_BLOCKING 0x1, !P1", "bar.red.and.pred"),
+            ("BPT.TRAP 0x1", "trap;"),
+            ("MATCH.ANY R5, R0", "match.any.sync.b32"),
+            ("I2IP.S8.S32.SAT R7, R0, R7, R6", "cvt.pack.sat.s8.s32.b32"),
+            ("I2IP.U8.S32.SAT R9, R0, R7, R6", "cvt.pack.sat.u8.s32.b32"),
+            ("SGXT.U32 R7, R0, R7", "bfe.u32"),
+            (
+                "PLOP3.LUT P0, PT, R0.SIGN, !R5.SIGN, R9.SIGN, 0x96, 0x0",
+                "not.b32",
+            ),
+        ] {
+            assert!(single(op).unwrap().contains(expected), "{op}");
+        }
     }
 
     #[test]
