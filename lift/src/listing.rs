@@ -1175,13 +1175,27 @@ impl Emitter<'_> {
             "HFMA2" if s.ends_with(".MMA") && get(1)? == "-RZ" && get(2)? == "RZ" => {
                 line!("mov.b32 {}, {}", r!(0), self.raw)
             }
-            "HFMA2" if matches!(s, "HFMA2.MMA" | "HFMA2.BF16_V2") => {
-                let ty = if s.ends_with("BF16_V2") {
-                    "bf16x2"
-                } else {
-                    "f16x2"
-                };
-                line!("fma.rn.{ty} {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            "HFMA2" if s == "HFMA2.BF16_V2" => {
+                line!("fma.rn.bf16x2 {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            }
+            "HFMA2" if s == "HFMA2.MMA" => {
+                // ZLUDA's packed FP16 FMA can lose a subnormal after cancellation.
+                // FP64 retains the half product and the addend through cancellation
+                // and resolves halfway cases before rounding each result to FP16.
+                for lane in ["%ha", "%hb"] {
+                    for (i, wide) in [(1, "%wide"), (2, "%prod"), (3, "%double_b")] {
+                        line!("mov.b32 {{%ha, %hb}}, {}", r!(i));
+                        line!("cvt.f64.f16 {wide}, {lane}");
+                    }
+                    line!("fma.rn.f64 %wide, %wide, %prod, %double_b");
+                    line!("cvt.rn.f16.f64 %ha, %wide");
+                    if lane == "%ha" {
+                        line!("mov.b32 %tmp, {{%ha, 0}}");
+                    } else {
+                        line!("mov.b32 %nt, {{0, %ha}}");
+                    }
+                }
+                line!("or.b32 {}, %tmp, %nt", r!(0));
             }
             "IDP" if matches!(s, "IDP.2A.HI.S16.S8" | "IDP.4A.S8.S8") => {
                 let op = if s.contains(".2A.") {
@@ -2049,6 +2063,9 @@ mod tests {
     }
     #[test]
     fn packed_math_and_warp_bitwise_ops() {
+        let half = single("HFMA2.MMA R7, R0, R7, R6").unwrap();
+        assert_eq!(half.matches("cvt.rn.f16.f64 %ha, %wide").count(), 2);
+        assert!(half.contains("or.b32 %r7, %tmp, %nt"));
         for (sass, ptx) in [
             (
                 "IDP.2A.HI.S16.S8 R7, R0, R7, R6",
