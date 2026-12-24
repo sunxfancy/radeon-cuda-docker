@@ -201,6 +201,17 @@ impl Emitter<'_> {
             return Ok(dest);
         }
         if bank == 2 {
+            if bytes == 8 && base.is_empty() {
+                let start = usize::try_from(off).map_err(|_| "offset")?;
+                let raw = self
+                    .bank
+                    .get(start..)
+                    .and_then(|v| v.get(..8))
+                    .ok_or("constant bounds")?;
+                let bits = u64::from_le_bytes(raw.try_into().unwrap());
+                self.line(format!("mov.b64 {dest}, {bits}"));
+                return Ok(dest);
+            }
             pass(bytes == 4 && self.bank.len() <= 4096, "bank2 type")?;
             if base.is_empty() {
                 let start = usize::try_from(off).map_err(|_| "offset")?;
@@ -351,6 +362,22 @@ impl Emitter<'_> {
             self.line("mov.u64 %wide, 0".into())
         } else {
             self.line(format!("mov.b64 %wide, {}", pair(s)?))
+        }
+        Ok(())
+    }
+    fn packed_halves(&mut self, a: &str, b: &str) -> Res<()> {
+        for (src, tmp) in [(a, "%tmp"), (b, "%nt")] {
+            if let Some((r, swizzle)) = src.split_once('.') {
+                let half = match swizzle {
+                    "H0_H0" => "%ha",
+                    "H1_H1" => "%hb",
+                    _ => return Err("half swizzle".into()),
+                };
+                self.line(format!("mov.b32 {{%ha, %hb}}, {}", reg(r)?));
+                self.line(format!("mov.b32 {tmp}, {{{half}, {half}}}"));
+            } else {
+                self.line(format!("mov.b32 {tmp}, {}", reg(src)?));
+            }
         }
         Ok(())
     }
@@ -833,7 +860,12 @@ impl Emitter<'_> {
                 let (a, b) = (v!(1), v!(2));
                 line!("min.{sign} %tmp, {a}, {b}");
                 line!("max.{sign} %carry, {a}, {b}");
-                line!("selp.b32 {}, %tmp, %carry, {}", r!(0), pred(get(3)?)?)
+                let q = pred(get(3)?)?;
+                if let Some(q) = q.strip_prefix('!') {
+                    line!("selp.b32 {}, %carry, %tmp, {q}", r!(0))
+                } else {
+                    line!("selp.b32 {}, %tmp, %carry, {q}", r!(0))
+                }
             }
 
             "LEA" => {
@@ -988,20 +1020,7 @@ impl Emitter<'_> {
                     "!PT" => "max",
                     _ => return Err("half min/max selector".into()),
                 };
-                for (i, tmp) in [(1, "%tmp"), (2, "%nt")] {
-                    let src = get(i)?;
-                    if let Some((r, swizzle)) = src.split_once('.') {
-                        let half = match swizzle {
-                            "H0_H0" => "%ha",
-                            "H1_H1" => "%hb",
-                            _ => return Err("half min/max swizzle".into()),
-                        };
-                        line!("mov.b32 {{%ha, %hb}}, {}", reg(r)?);
-                        line!("mov.b32 {tmp}, {{{half}, {half}}}");
-                    } else {
-                        line!("mov.b32 {tmp}, {}", reg(src)?);
-                    }
-                }
+                self.packed_halves(get(1)?, get(2)?)?;
                 let nan = if s.ends_with(".NAN") { ".NaN" } else { "" };
                 line!("{op}{nan}.f16x2 {}, %tmp, %nt", r!(0));
             }
@@ -1156,6 +1175,36 @@ impl Emitter<'_> {
             "HFMA2" if s.ends_with(".MMA") && get(1)? == "-RZ" && get(2)? == "RZ" => {
                 line!("mov.b32 {}, {}", r!(0), self.raw)
             }
+            "HFMA2" if matches!(s, "HFMA2.MMA" | "HFMA2.BF16_V2") => {
+                let ty = if s.ends_with("BF16_V2") {
+                    "bf16x2"
+                } else {
+                    "f16x2"
+                };
+                line!("fma.rn.{ty} {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            }
+            "IDP" if matches!(s, "IDP.2A.HI.S16.S8" | "IDP.4A.S8.S8") => {
+                let op = if s.contains(".2A.") {
+                    "dp2a.hi"
+                } else {
+                    "dp4a"
+                };
+                line!("{op}.s32.s32 {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            }
+            "BMSK" if s == "BMSK" => {
+                line!("shl.b32 %tmp, 0xffffffff, {}", r!(2));
+                line!("not.b32 %tmp, %tmp");
+                line!("shl.b32 {}, %tmp, {}", r!(0), r!(1));
+            }
+            "HSET2" if matches!(s, "HSET2.GTU.AND" | "HSET2.BF.GT.AND") && get(3)? == "PT" => {
+                self.packed_halves(get(1)?, get(2)?)?;
+                let cmp = if s.contains(".BF.") {
+                    "gt.f16x2"
+                } else {
+                    "gtu.u32"
+                };
+                line!("set.{cmp}.f16x2 {}, %tmp, %nt", r!(0));
+            }
             "FRND" => {
                 let mut rnd = "rni";
                 let mut ty = "f32";
@@ -1266,6 +1315,28 @@ impl Emitter<'_> {
                 line!("mov.b64 %wide, {{0, {}}}", v!(1));
                 line!("{op}.approx.ftz.f64 %wide, %wide");
                 line!("mov.b64 {{%tmp, {}}}, %wide", r!(0));
+            }
+            "REDUX" if matches!(s, "REDUX" | "REDUX.OR" | "REDUX.XOR") => {
+                // Broadcast each active lane once, including noncontiguous masks.
+                let (op, identity) = match s {
+                    "REDUX" => ("and", "0xffffffff"),
+                    "REDUX.OR" => ("or", "0"),
+                    _ => ("xor", "0"),
+                };
+                let src = r!(1);
+                line!("activemask.b32 %tmp");
+                line!("mov.b32 %nt, %tmp");
+                line!("mov.b32 %carry, {identity}");
+                writeln!(self.body, "redux{pc}:").unwrap();
+                line!("brev.b32 %ptr, %nt");
+                line!("clz.b32 %ptr, %ptr");
+                line!("shfl.sync.idx.b32 %ptr, {src}, %ptr, 31, %tmp");
+                line!("{op}.b32 %carry, %carry, %ptr");
+                line!("sub.u32 %ptr, %nt, 1");
+                line!("and.b32 %nt, %nt, %ptr");
+                line!("setp.ne.u32 %cond, %nt, 0");
+                line!("@%cond bra redux{pc}");
+                line!("mov.b32 {}, %carry", r!(0));
             }
             "REDUX" => {
                 let op = match s {
@@ -1392,6 +1463,39 @@ impl Emitter<'_> {
             "RED"
                 if matches!(
                     s,
+                    "RED.E.ADD.S32.STRONG.GPU"
+                        | "RED.E.MAX.S32.STRONG.GPU"
+                        | "RED.E.MIN.S32.STRONG.GPU"
+                        | "RED.E.INC.STRONG.GPU"
+                        | "RED.E.DEC.STRONG.GPU"
+                        | "RED.E.AND.STRONG.GPU"
+                        | "RED.E.OR.STRONG.GPU"
+                        | "RED.E.XOR.STRONG.GPU"
+                ) =>
+            {
+                let kind = match s.split('.').nth(2) {
+                    Some("ADD") => "add.s32",
+                    Some("MIN") => "min.s32",
+                    Some("MAX") => "max.s32",
+                    Some("INC") => "inc.u32",
+                    Some("DEC") => "dec.u32",
+                    Some("AND") => "and.b32",
+                    Some("OR") => "or.b32",
+                    _ => "xor.b32",
+                };
+                let (base, offset) = address(get(0)?.trim_matches(['[', ']']))?;
+                self.addr64(base.strip_suffix(".64").ok_or("reduction address width")?)?;
+                line!("red.global.{kind} [%wide{offset:+}], {}", v!(1));
+            }
+            "ATOMG" if s == "ATOMG.E.EXCH.STRONG.GPU" && get(0)? == "PT" => {
+                let (base, offset) = address(get(2)?.trim_matches(['[', ']']))?;
+                self.addr64(base.strip_suffix(".64").ok_or("atomic address width")?)?;
+                let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
+                line!("atom.global.exch.b32 {dst}, [%wide{offset:+}], {}", v!(3));
+            }
+            "RED"
+                if matches!(
+                    s,
                     "RED.E.ADD.STRONG.GPU"
                         | "RED.E.ADD.64.STRONG.GPU"
                         | "RED.E.ADD.F32.FTZ.RN.STRONG.GPU"
@@ -1496,7 +1600,7 @@ fn inline_leaf_calls(
     offsets: &[usize],
     labels: &std::collections::BTreeSet<i64>,
 ) -> String {
-    let local_label = regex::Regex::new(r"\b(?:L|skip)[0-9]+\b").unwrap();
+    let local_label = regex::Regex::new(r"\b(?:L|skip|redux)[0-9]+\b").unwrap();
     let mut result = String::new();
     let mut cursor = 0;
     let mut budget = 1024 * 1024;
@@ -1930,6 +2034,37 @@ mod tests {
         lower("probe", &listing, &[], &[], Some(&[0; 16]), None, None)
     }
 
+    #[test]
+    fn wide_bank2_literal_preserves_both_words_and_checks_bounds() {
+        let listing = "/*0000*/ ULDC.64 UR4, c[0x2][0x8] ; /* 0x0 */\n/* 0x0 */\n";
+        let mut bank = vec![0; 8];
+        let value = 0xfedcba9876543210u64;
+        bank.extend(value.to_le_bytes());
+        let ptx = lower("probe", listing, &[], &bank, None, None, None).unwrap();
+        assert!(ptx.contains(&format!("mov.b64 %wide, {value};")));
+        assert!(lower("probe", listing, &[], &bank[..15], None, None, None).is_err());
+        assert!(single("IMNMX R3, R1, R2, !P0")
+            .unwrap()
+            .contains("selp.b32 %r3, %carry, %tmp, %p0;"));
+    }
+    #[test]
+    fn packed_math_and_warp_bitwise_ops() {
+        for (sass, ptx) in [
+            (
+                "IDP.2A.HI.S16.S8 R7, R0, R7, R6",
+                "dp2a.hi.s32.s32 %r7, %r0, %r7, %r6",
+            ),
+            (
+                "HFMA2.BF16_V2 R7, R0, R7, R6",
+                "fma.rn.bf16x2 %r7, %r0, %r7, %r6",
+            ),
+            ("HSET2.BF.GT.AND R7, R0, R7, PT", "set.gt.f16x2.f16x2"),
+            ("REDUX UR8, R0", "and.b32 %carry, %carry, %ptr"),
+            ("BMSK R7, R0, R7", "shl.b32 %tmp, 0xffffffff, %r7"),
+        ] {
+            assert!(single(sass).unwrap().contains(ptx));
+        }
+    }
     #[test]
     fn uniform_scoreboard_waits_require_their_producer() {
         for (producer, wait) in [
