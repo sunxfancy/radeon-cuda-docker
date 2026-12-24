@@ -51,7 +51,7 @@ def pack(cpu, mode):
                  'docs/packages.md','docs/packages.cn.md',
                  'hook/CMakeLists.txt','hook/tools/zluda_routes.json']
         files += ['installer/'+n for n in ('prepare.py','install-radeon-cuda.sh',
-                  'native-linux.sh','install-radeon-cuda.ps1','deploy-runtime.sh','reload-docker.sh')]
+                  'native-linux.sh','install-radeon-cuda.ps1','deploy-runtime.sh','reload-docker.sh','desktop-runtime.ps1')]
         for crate in ['runtime','lift']:
             files += [crate+'/Cargo.toml',crate+'/Cargo.lock']
         for folder in ['runtime/src','lift/src','hook/src','hook/include','hook/tools']:
