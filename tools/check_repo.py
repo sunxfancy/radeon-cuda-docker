@@ -54,6 +54,11 @@ def check_links(path, text):
 check(len(paths) == len({p.casefold() for p in paths}), "Case collision on Windows")
 for name in paths:
     path = ROOT / name
+    if name == "vendor/ZLUDA":
+        revision = subprocess.check_output(["git", "rev-parse", ":vendor/ZLUDA"], cwd=ROOT, text=True).strip()
+        routes = json.loads((ROOT/"hook/tools/zluda_routes.json").read_text())
+        check(revision == routes["revision"], "ZLUDA submodule and route snapshot differ")
+        continue
     check(path.is_file(), f"Missing {name}")
     if not path.is_file():
         continue

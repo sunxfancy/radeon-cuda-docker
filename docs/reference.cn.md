@@ -161,10 +161,10 @@ CMake 根据经过审查的快照和 CUDA 头文件生成 `build/hook/generated/
 
 如需核对源码，请在完成运行时安装后，从项目根目录运行以下命令。
 
-    git clone --depth 1 --branch v7-preview.24-rcd.1 https://github.com/sunxfancy/ZLUDA.git .local/zsrc
+    git submodule update --init vendor/ZLUDA
     ./tests/integration/audit.ps1
 
-如果存在该源码目录，审计会将锁定的 Git 对象与 `hook/tools/zluda_routes.json` 核对，并在 `.local/inventory/upstream.csv` 中将观测到的每次查询与 Linux 实现列表关联。如果没有该源码目录，则使用仓库中已提交的快照生成。审查上游变更后如需刷新，请先更新 REV 并运行 `python hook/tools/zluda_routes.py .local/zsrc`，再重新生成。提取器会将 zluda_bindgen/src/process_table.rs 中标志为 2 和 0 的条目，与 zluda/src/lib.rs 中的 Linux 分组以及我们支持的 CUDA 7.0 到 12.8 版本范围取交集。列出的函数仍需进行数值验证。
+如果存在该源码目录，审计会将锁定的 Git 对象与 `hook/tools/zluda_routes.json` 核对，并在 `.local/inventory/upstream.csv` 中将观测到的每次查询与 Linux 实现列表关联。如果没有该源码目录，则使用仓库中已提交的快照生成。审查上游变更后如需刷新，请先更新 REV 并运行 `python hook/tools/zluda_routes.py vendor/ZLUDA`，再重新生成。提取器会将 zluda_bindgen/src/process_table.rs 中标志为 2 和 0 的条目，与 zluda/src/lib.rs 中的 Linux 分组以及我们支持的 CUDA 7.0 到 12.8 版本范围取交集。列出的函数仍需进行数值验证。
 
 ### 在 WSL R9700 上运行 PyTorch CUDA 12.4
 

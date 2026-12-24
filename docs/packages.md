@@ -6,17 +6,17 @@ Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `
 
 | ZIP | Platforms | Dependencies |
 | --- | --- | --- |
-| `radeon-cuda-docker-<version>-x86_64.zip` | Linux and Windows WSL2 | Automatic download or local directory |
+| `radeon-cuda-docker-<version>-x86_64.zip` | Linux and Windows WSL2 | Bundled archives or local directory |
 | `radeon-cuda-docker-<version>-arm64.zip` | Linux and Windows WSL2 | Experimental, local ARM64 dependencies required |
 
 Both platforms use the same ZIP for a given CPU. Published v0.1.0 retains its four platform archives and older scripts. The following options apply to the new scripts and their matching ZIPs.
 
 - Check a local ZIP with `./install-radeon-cuda.ps1 -PackagePath ./package.zip -Check` or `bash install-radeon-cuda.sh --package-path ./package.zip --check`. The release scripts pin the version and digest. For manual extraction, run the scripts in the extracted installer directory.
-- Use `-DepsDir /opt/rcd-deps` or `--deps-dir /opt/rcd-deps` for a prepared tree as shown below. Windows expects an absolute path inside WSL Ubuntu. Without this option the installer checks for an adjacent deps/ tree before using bundled archives or pinned x86-64 downloads.
+- Use `-DepsDir /opt/rcd-deps` or `--deps-dir /opt/rcd-deps` for a prepared tree as shown below. Windows expects an absolute path inside WSL Ubuntu. Without this option the installer checks for an adjacent deps/ tree before using bundled x86-64 archives.
 
 ## Install from GitHub Releases (x86-64)
 
-Review the downloaded script before running it. Each script pins its package checksum. Installation needs internet access for dependencies. ARM64 needs locally supplied dependencies.
+Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation. ARM64 needs locally supplied dependencies.
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -38,7 +38,7 @@ sudo bash install-radeon-cuda.sh
 
 Verify the file against a trusted SHA256SUMS before extraction. Run `sha256sum -c SHA256SUMS --ignore-missing` in the download directory or compare `Get-FileHash -Algorithm SHA256 <archive>` in PowerShell. Confirm the selected archive passed. Extract it and enter the directory containing `package.json`. Running the same installer in a source checkout selects the development workflow.
 
-For x86-64 use Ubuntu 24.04 (native or WSL2) with Python 3.12+, dpkg, curl, libdrm-amdgpu1, libelf1t64, libnuma1 and libzstd1. Allow several GB for downloads and staging. Online packages fetch and verify pinned dependencies during installation. Preflight does not download them. The optional legacy torch-router is excluded.
+For x86-64 use Ubuntu 24.04 (native or WSL2) with Python 3.12+, dpkg, curl, libdrm-amdgpu1, libelf1t64, libnuma1 and libzstd1. Allow several GB for downloads and staging. The package includes pinned ZLUDA, AMD libraries and NVIDIA tools. Installation verifies their checksums locally. The optional legacy torch-router is excluded.
 
 ### Windows and Docker Desktop
 
@@ -81,7 +81,7 @@ Docker event subscription expires within 60 seconds.
 
 ## Verify and unregister
 
-Online x86-64 installations cache downloaded archives in `~/.cache/radeon-cuda/` on Linux or in WSL Ubuntu. The installer deploys the unpacked libraries under `/var/lib/docker/radeon-cuda/native/` as seen by the Docker engine. The runtime mounts them read-only at container startup. To inspect the mounts from inside a container and run the GPU kernel tests, follow the [mount table and hardware verification steps](docker-mounts.md).
+Bundled archives are under `cache/` in the extracted package. The installer deploys the unpacked libraries under `/var/lib/docker/radeon-cuda/native/` as seen by the Docker engine. The runtime mounts them read-only at container startup. To inspect the mounts from inside a container and run the GPU kernel tests, follow the [mount table and hardware verification steps](docker-mounts.md).
 
 Check that the output includes `radeon-cuda`. Then test a trusted, locally available CUDA PyTorch image with a matching CPU architecture. Replace IMAGE with its tag. The expected tensor sum is 6.
 
@@ -115,7 +115,7 @@ Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The
 | Bash option | PowerShell | Effect |
 | --- | --- | --- |
 | `--arch arm64` | `-Arch arm64` | Build one CPU for Linux and WSL2. Also accepts x86_64. |
-| `--offline` | `-Offline` | Use populated Cargo and build/pack-cache caches during the build. Installation can still require downloads. |
+| `--offline` | `-Offline` | Use populated Cargo and build/pack-cache caches during the build. |
 | `--bundle-deps --arch x86_64` | `-BundleDeps -Arch x86_64` | Include pinned vendor archives for private offline installation. System packages are still required. |
 | `--clean` | `-Clean` | Delete build/rcd while retaining the download cache. |
 

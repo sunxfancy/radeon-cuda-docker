@@ -11,9 +11,8 @@ From the repository root, on Linux or in WSL, with Python 3.12+:
     bash tools/package.sh offline x86_64
 
 One ZIP per CPU serves both native Linux and Docker Desktop WSL2.
-Standard packages contain project binaries only. The installer selects
-dependencies at install time. Private offline x86-64 ZIPs include vendor
-archives. Review their terms before sharing. SHA256SUMS covers this run.
+Standard x86-64 packages include pinned vendor archives. ARM64 packages
+use a locally prepared dependency tree. Review their terms before sharing. SHA256SUMS covers this run.
 
 RCD_OFFLINE=yes prevents downloads and requires a filled build/pack-cache.
 """
@@ -63,7 +62,7 @@ def pack(cpu, mode):
             shutil.copyfile(f,dest)
             if dest.suffix == '.sh':
                 dest.chmod(0o755)
-        if mode == 'offline':
+        if cpu == 'x86_64':
             groups = {'rcd','blas','dnn','aot','images','bin'}
             deps = acquire(Path('build/pack-cache'),groups,os.getenv('RCD_OFFLINE')=='yes')
             (root/'cache').mkdir()
@@ -71,7 +70,8 @@ def pack(cpu, mode):
                 shutil.copyfile(path,root/'cache'/name)
         hashes = {str(p.relative_to(root/'payload')):sha(p) for p in sorted((root/'payload').rglob('*')) if p.is_file()}
         info = dict(version=VERSION, platforms=['linux','wsl2'], cpu=cpu,
-                    bundled_dependencies=mode=='offline', sha256=hashes)
+                    bundled_dependencies=cpu=='x86_64', sha256=hashes,
+                    runtime_lock_sha256=sha(root/'tools/packages/runtime.lock.json'))
         (root/'package.json').write_text(json.dumps(info,indent=2)+'\n')
         name = f'radeon-cuda-docker-{VERSION}-{arch}'
         if mode == 'offline':

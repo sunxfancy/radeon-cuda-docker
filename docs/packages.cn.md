@@ -6,17 +6,17 @@
 
 | ZIP | 平台 | 依赖来源 |
 | --- | --- | --- |
-| `radeon-cuda-docker-<版本>-x86_64.zip` | Linux 和 Windows WSL2 | 默认下载，也可提供本地依赖 |
+| `radeon-cuda-docker-<版本>-x86_64.zip` | Linux 和 Windows WSL2 | 随包归档，也可提供本地依赖 |
 | `radeon-cuda-docker-<版本>-arm64.zip` | Linux 和 Windows WSL2 | 实验性，须提供本地 ARM64 依赖 |
 
 同一 CPU 架构在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原来的四个分平台包和旧版安装脚本。以下新参数仅适用于新版脚本与对应的 ZIP。
 
 - 本地 ZIP 可用 `./install-radeon-cuda.ps1 -PackagePath ./包名.zip -Check` 或 `bash install-radeon-cuda.sh --package-path ./包名.zip --check` 验证。发布脚本检查版本与摘要。手动解压时直接使用包内 installer 目录下的脚本。
-- 本地依赖目录使用 `-DepsDir /opt/rcd-deps` 或 `--deps-dir /opt/rcd-deps`，需提供下文目录结构。Windows 下填写 WSL Ubuntu 内的绝对路径。未指定时先查找解压目录中的 deps/，再使用离线归档或下载锁定的 x86-64 依赖。
+- 本地依赖目录使用 `-DepsDir /opt/rcd-deps` 或 `--deps-dir /opt/rcd-deps`，需提供下文目录结构。Windows 下填写 WSL Ubuntu 内的绝对路径。未指定时先查找解压目录中的 deps/，再使用随包提供的 x86-64 归档。
 
 ## 从 GitHub Release 安装（x86-64）
 
-下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。首次安装需要联网下载依赖。ARM64 需要自备依赖。
+下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。ARM64 需要自备依赖。
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -38,7 +38,7 @@ sudo bash install-radeon-cuda.sh
 
 解压前先用可信的 SHA256SUMS 校验。Linux 在下载目录执行 `sha256sum -c SHA256SUMS --ignore-missing`，Windows 用 `Get-FileHash -Algorithm SHA256 <压缩包路径>` 比对。确认所选文件通过后再解压，进入包含 `package.json` 的目录。在源码仓库执行同名脚本会进入开发环境安装流程。
 
-x86-64 建议使用 Ubuntu 24.04（原生或 WSL2），准备 Python 3.12+、dpkg、curl、libdrm-amdgpu1、libelf1t64、libnuma1 和 libzstd1。请为下载和临时解包预留数 GB 空间。在线包在正式安装时下载并校验锁定的依赖，预检阶段不会下载。包中不含可选的旧版 torch-router。
+x86-64 建议使用 Ubuntu 24.04（原生或 WSL2），准备 Python 3.12+、dpkg、curl、libdrm-amdgpu1、libelf1t64、libnuma1 和 libzstd1。请为下载和临时解包预留数 GB 空间。安装器在本地校验包内的 ZLUDA、AMD 库和 NVIDIA 工具。包中不含可选的旧版 torch-router。
 
 ### Windows 与 Docker Desktop
 
@@ -68,7 +68,7 @@ Docker Desktop 重建引擎配置时可能丢失自定义 runtime。Windows 安�
 
 ## 验证与注销
 
-x86-64 在线安装将下载的归档缓存在 Linux 或 WSL Ubuntu 的 `~/.cache/radeon-cuda/`。解包后的库部署在 Docker 引擎所见的 `/var/lib/docker/radeon-cuda/native/`，由 runtime 在容器启动时只读挂载。要核对容器实际看到的路径并执行 GPU 内核测试，请参阅[挂载表和真机验证步骤](docker-mounts.cn.md)。
+x86-64 依赖归档位于解压目录的 `cache/`。解包后的库部署在 Docker 引擎所见的 `/var/lib/docker/radeon-cuda/native/`，由 runtime 在容器启动时只读挂载。要核对容器实际看到的路径并执行 GPU 内核测试，请参阅[挂载表和真机验证步骤](docker-mounts.cn.md)。
 
 先确认输出中包含 `radeon-cuda`。再将 IMAGE 替换成本地可信、CPU 架构匹配且带 CUDA 的 PyTorch 镜像标签。张量求和结果应为 6。
 

@@ -21,8 +21,8 @@ try {
     if ($LASTEXITCODE) { throw 'See .local/audit.log' }
     wsl -d Ubuntu -- python3 tools/api_inventory.py .local/app/libcudart.so.12 .local/app/driver.elf .local/inventory .local/audit.log
     if ($LASTEXITCODE) { throw 'Inventory failed' }
-    if (Test-Path .local/zsrc/.git) {
-        python hook/tools/zluda_routes.py .local/zsrc --check
+    if (Test-Path vendor/ZLUDA/.git) {
+        python hook/tools/zluda_routes.py vendor/ZLUDA --check
         if ($LASTEXITCODE) { throw 'ZLUDA route snapshot differs' }
     }
     wsl -d Ubuntu -- python3 hook/tools/generate_api.py --check

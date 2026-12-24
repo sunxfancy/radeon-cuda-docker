@@ -325,14 +325,14 @@ Only the explicit-stream _ptsz path has this workaround.
 
 For source verification run these commands from the project root after runtime setup.
 
-    git clone --depth 1 --branch v7-preview.24-rcd.1 https://github.com/sunxfancy/ZLUDA.git .local/zsrc
+    git submodule update --init vendor/ZLUDA
     ./tests/integration/audit.ps1
 
 With the checkout present, audit checks the pinned Git objects against
 `hook/tools/zluda_routes.json` and joins each observed lookup to the Linux implementation
 list in `.local/inventory/upstream.csv`. Without a checkout, generation uses
 the checked-in snapshot. To refresh after reviewing an upstream change,
-update REV and run `python hook/tools/zluda_routes.py .local/zsrc` before regenerating.
+update REV and run `python hook/tools/zluda_routes.py vendor/ZLUDA` before regenerating.
 The extractor intersects flags 2 and 0 from zluda_bindgen/src/process_table.rs
 with the Linux groups in zluda/src/lib.rs and our CUDA 7.0 through 12.8 window.
 Listed functions still need numerical validation.

@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: packages
-          path: dist/
+          path: dist/publish/
           if-no-files-found: error
 
   publish:
@@ -58,5 +58,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "radeon-cuda-docker $GITHUB_REF_NAME" --draft \
             --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 or .sh for native Linux on x86-64 or ARM64. Both platforms use the same ZIP per CPU. ARM64 requires local dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
-            SHA256SUMS install-radeon-cuda.* *-x86_64.zip *-arm64.zip
+            SHA256SUMS install-radeon-cuda.* *-x86_64.zip* *-arm64.zip*
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

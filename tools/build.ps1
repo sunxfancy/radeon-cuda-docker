@@ -29,7 +29,7 @@ Create the archives in dist. Implies -Release.
 Use only dependencies that are already cached.
 
 .PARAMETER BundleDeps
-Create an x86_64 package that contains the third-party archives. Implies
+Create the explicitly named offline variant of the self-contained x86_64 package. Implies
 -Package. Requires -Arch x86_64 on other CPUs and cannot be used with all.
 
 .PARAMETER Clean
