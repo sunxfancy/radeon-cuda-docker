@@ -1106,6 +1106,11 @@ impl Emitter<'_> {
                 } else {
                     "s32"
                 };
+                if matches!(s, "I2F.F64" | "I2F.F64.U32") {
+                    line!("cvt.rn.f64.{ty} %wide, {}", v!(1));
+                    line!("mov.b64 {}, %wide", pair(get(0)?)?);
+                    return Ok(());
+                }
                 if s.contains("64") {
                     self.addr64(get(1)?)?;
                     let ty = if s.contains("U64") { "u64" } else { "s64" };
@@ -1156,6 +1161,15 @@ impl Emitter<'_> {
                     _ => return Err("MUFU".into()),
                 };
                 line!("{op}.f32 {}, {}", r!(0), f!(1))
+            }
+            "FMUL" if s == "FMUL.D2" => {
+                // A binary32 product fits exactly in binary64. Apply the scale
+                // before the single rounding back to binary32, including at overflow.
+                line!("cvt.f64.f32 %wide, {}", f!(1));
+                line!("cvt.f64.f32 %prod, {}", f!(2));
+                line!("mul.rn.f64 %wide, %wide, %prod");
+                line!("mul.rn.f64 %wide, %wide, 0d3fe0000000000000");
+                line!("cvt.rn.f32.f64 {}, %wide", r!(0));
             }
             "FADD" | "FMUL" | "FFMA" => {
                 let rnd = match s.split('.').nth(1) {
