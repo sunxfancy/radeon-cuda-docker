@@ -74,8 +74,9 @@ The install copies binaries into `/var/lib/docker/radeon-cuda` in Desktop's
 Linux environment. It validates the active daemon config, reloads dockerd
 with SIGHUP, verifies registration and merges the runtime path into
 `~/.docker/daemon.json` after backing up the file. This relies on Docker
-Desktop internals. Check registration after upgrades or restarts. Re-run
-the installer if needed. Use `./installer/install-radeon-cuda.ps1 -Unregister`
+Desktop internals. Desktop can replace the runtime map at startup. The
+[per-user logon task](../docs/packages.md#windows-restart-recovery) restores
+the entry when the engine reconnects. Use `./installer/install-radeon-cuda.ps1 -Unregister`
 to remove only the registration, leaving binaries and volumes in place.
 
 ## Run an existing PyTorch program

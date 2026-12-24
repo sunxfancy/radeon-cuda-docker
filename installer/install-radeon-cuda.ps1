@@ -23,11 +23,11 @@ Requirements:
 What it changes:
     - Copies files to /var/lib/docker/radeon-cuda inside Docker Desktop.
     - Adds the runtime to the running Docker engine and reloads it.
-    - Adds the runtime to ~/.docker/daemon.json so that it is kept after a
-      restart. The old file is saved next to it as daemon.json.rcd-DATE.bak.
+    - Backs up ~/.docker/daemon.json and records the desired runtime.
+    - Installs a per-user logon task to restore registration after restarts.
 
-This relies on Docker Desktop internals. If the runtime is missing after an
-upgrade or restart, run the script again.
+.PARAMETER RepairRegistration
+Register existing binaries and install the logon task without deploying files.
 
 .PARAMETER Check
 Check the requirements without changing anything. For an online package,
@@ -54,6 +54,7 @@ and caches are kept. -Uninstall does the same.
 #requires -Version 7.0
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
+    [Parameter(ParameterSetName='Repair')][switch]$RepairRegistration,
     [Parameter(ParameterSetName='Remove')][Alias('Uninstall')][switch]$Unregister,
     [Parameter(ParameterSetName='Install')][switch]$BinaryOnly,
     [Parameter(ParameterSetName='Probe')][switch]$Check,
@@ -62,6 +63,7 @@ param(
 $ErrorActionPreference='Stop'
 Push-Location "$PSScriptRoot/.."
 try {
+    if ((docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}') -ne 'npipe:////./pipe/dockerDesktopLinuxEngine') {throw 'Expected the local Docker Desktop Linux pipe'}
     if ((docker context show) -ne 'desktop-linux' -or $env:DOCKER_HOST) {throw 'Select the local desktop-linux context first'}
     $exe='/var/lib/docker/radeon-cuda/runtime'
     $file=Join-Path $HOME '.docker/daemon.json'
@@ -74,6 +76,8 @@ try {
     if ($Unregister) {
         $config.runtimes.Remove('radeon-cuda')
         if (!$config.runtimes.Count) {$config.Remove('runtimes')}
+    } elseif ($RepairRegistration) {
+        $config.runtimes['radeon-cuda']=@{path=$exe}
     } else {
         $gpu = @(Get-CimInstance Win32_VideoController | Where-Object Name -Match 'AMD.*Radeon')
         if (!$gpu) {throw 'No AMD Radeon GPU detected'}
@@ -133,21 +137,16 @@ try {
         }
         $config.runtimes['radeon-cuda']=@{path=$exe}
     }
-    # Update the running engine first. The hash lets reload-docker.sh refuse
-    # the change if another program edits the configuration in the meantime.
-    $raw=wsl -d docker-desktop -e sh "$repo/installer/reload-docker.sh" read
-    if ($LASTEXITCODE){throw 'Cannot read running Docker configuration'}
-    $bytes=[Convert]::FromBase64String(($raw -join ''))
-    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-    $active=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json -AsHashtable
-    if (!$active.Contains('runtimes')) {$active['runtimes']=@{}}
-    $current=$active.runtimes['radeon-cuda']
-    if ($current -and $current.path -ne $exe){throw 'Different live runtime already registered'}
-    if ($Unregister) {$active.runtimes.Remove('radeon-cuda')}
-    else {$active.runtimes['radeon-cuda']=@{path=$exe}}
-    $data=[Text.Encoding]::UTF8.GetBytes(($active|ConvertTo-Json -Depth 100))
-    [Convert]::ToBase64String($data) | wsl -d docker-desktop -e sh "$repo/installer/reload-docker.sh" apply $hash
-    if ($LASTEXITCODE){throw 'Docker Desktop live configuration failed'}
+    . "$PSScriptRoot/desktop-runtime.ps1"
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent()
+    $taskName="Radeon CUDA Desktop - $($user.User.Value)"
+    $dir=Join-Path $env:LOCALAPPDATA 'radeon-cuda'
+    $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($task) {
+        if (!$task.Actions[0].Arguments.Contains("$dir\desktop-runtime.ps1")) {throw 'Unexpected task owner'}
+        Stop-ScheduledTask -TaskName $taskName
+    }
+    Sync-DesktopRuntime -Remove:$Unregister
     Start-Sleep -Seconds 2
     $names=docker info --format '{{range $key, $value := .Runtimes}}{{$key}} {{end}}'
     if ($LASTEXITCODE -or (($names.Split(' ') -contains 'radeon-cuda') -eq [bool]$Unregister)) {throw 'Runtime registration verification failed'}
@@ -155,5 +154,26 @@ try {
     if (Test-Path $file) {Copy-Item $file "$file.rcd-$(Get-Date -Format yyyyMMddHHmmss).bak"}
     $config|ConvertTo-Json -Depth 100|Set-Content -Encoding utf8NoBOM "$file.rcd-next"
     Move-Item -Force "$file.rcd-next" $file
+    if ($Unregister) {
+        if ($task) {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        foreach ($item in 'desktop-runtime.ps1','reload-docker.sh','last-error.txt') {
+            $path=Join-Path $dir $item
+            if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path}
+        }
+    } else {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Copy-Item "$PSScriptRoot/desktop-runtime.ps1","$PSScriptRoot/reload-docker.sh" -Destination $dir -Force
+        $cli=(Get-Command docker.exe).Source
+        $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File ""$dir\desktop-runtime.ps1"" -DockerCli ""$cli""" -WorkingDirectory $dir
+        $trigger=New-ScheduledTaskTrigger -AtLogOn -User $user.Name
+        $principal=New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Interactive -RunLevel Limited
+        $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Restore radeon-cuda registration after Docker Desktop restarts.' -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+        Start-Sleep -Seconds 2
+        if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
+            throw 'Registration succeeded but the logon task failed. Check Task Scheduler and Windows PowerShell execution policy.'
+        }
+    }
     Write-Output "Docker runtimes: $names"
 } finally {Pop-Location}

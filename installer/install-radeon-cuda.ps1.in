@@ -2,10 +2,10 @@
 #requires -Version 7.0
 # Release packaging replaces the version and checksum below.
 [CmdletBinding()]
-param([switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
+param([switch]$RepairRegistration, [switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Use the Linux installer on Linux.' }
-if ($Check -and $Unregister) { throw 'Choose one mode.' }
+if (([int]$Check + [int]$Unregister + [int]$RepairRegistration) -gt 1) { throw 'Choose one mode.' }
 $version = '@VERSION@'
 $cpu = wsl.exe -d docker-desktop -e uname -m
 if ($LASTEXITCODE) { throw 'Start Docker Desktop with WSL2.' }
@@ -32,6 +32,7 @@ try {
     $options = @{}
     if ($DepsDir) { $options.DepsDir = $DepsDir }
     if ($Check) { $options.Check = $true }
+    if ($RepairRegistration) { $options.RepairRegistration = $true }
     if ($Unregister) { $options.Unregister = $true }
     & "$tmp/$name/installer/install-radeon-cuda.ps1" @options
 } finally {

@@ -58,6 +58,27 @@ bash installer/install-radeon-cuda.sh --check
 sudo bash installer/install-radeon-cuda.sh
 ```
 
+## Windows restart recovery
+
+Docker Desktop can drop custom runtimes when it rebuilds its engine config.
+The Windows installer starts a limited, interactive Task Scheduler task named
+`Radeon CUDA Desktop - <user SID>` and starts it again at user logon. It runs
+Windows PowerShell and Docker CLI from your account. Its scripts live in
+`%LOCALAPPDATA%\radeon-cuda`, independent of the package directory.
+
+The task waits for local Desktop engine disconnects via `docker events` and
+rechecks at least once per minute while connected. Allow a few seconds after
+startup before launching GPU jobs. Recovery requires the expected entry in
+`~/.docker/daemon.json` and the installed executable. It leaves other runtime
+names and the default runtime alone. Check Task Scheduler and
+`%LOCALAPPDATA%\radeon-cuda\last-error.txt` if recovery fails.
+
+To add or repair this task with binaries already installed, run
+`./installer/install-radeon-cuda.ps1 -RepairRegistration` from a checkout or
+extracted package in PowerShell 7. Use a full install if the executable is
+missing. `-Unregister` removes the task and helper files too. An outstanding
+Docker event subscription expires within 60 seconds.
+
 ## Verify and unregister
 
 Check that the output includes `radeon-cuda`. Then test a trusted, locally available CUDA PyTorch image with a matching CPU architecture. Replace IMAGE with its tag. The expected tensor sum is 6.

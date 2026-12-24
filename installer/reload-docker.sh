@@ -16,7 +16,7 @@
 #
 # The previous file is kept as rcd-before.json in the same directory,
 # /run/config/docker. This changes only the running engine. The PowerShell
-# script saves the permanent setting in ~/.docker/daemon.json.
+# installer and logon task use the desired setting in ~/.docker/daemon.json.
 set -eu
 # dockerd has its own file system view. /proc/PID/root gives access to it.
 pid=$(pidof dockerd)
