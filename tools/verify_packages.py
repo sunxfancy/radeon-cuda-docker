@@ -52,10 +52,12 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
         arch = {'x86_64':'x86_64','aarch64':'arm64'}[cpu]
         assert name == f"radeon-cuda-docker-{meta['version']}-{arch}.zip"
         assert root.name == archive.stem
-        assert meta['platforms'] == ['linux','wsl2'] and meta['bundled_dependencies'] == (cpu == 'x86_64')
+        assert meta['platforms'] == ['linux','wsl2'] and meta['bundled_dependencies']
         for suffix in ('sh','ps1'):
             assert (root/'installer'/('install-radeon-cuda.'+suffix)).is_file()
-        assert (root/'cache').is_dir() == (cpu == 'x86_64')
+        assert (root/'cache').is_dir()
+        if cpu == 'aarch64':
+            assert archive_digest(root/'cache/arm64-deps.tar.gz') == meta['arm64_dependencies_sha256']
         assert not (root/'.local').exists()
         assert {'runtime','hook/bin/rcd-het','hook/libcuda.so.1','aot/lib/flash.so'} <= meta['sha256'].keys()
         for path,checksum in meta['sha256'].items():
@@ -71,8 +73,6 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
             result = subprocess.run(cmd,cwd=root,capture_output=True,text=True)
             if cpu != platform.machine():
                 assert result.returncode and 'Package requires' in result.stderr, result.stderr
-            elif cpu == 'aarch64':
-                assert result.returncode and 'deps/' in result.stderr, result.stderr
             else:
                 assert result.returncode == 0, result.stderr
                 result = subprocess.run(cmd+['--deps-dir','missing'],cwd=root,capture_output=True,text=True)

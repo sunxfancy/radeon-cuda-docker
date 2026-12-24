@@ -21,7 +21,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tarfile
 import tempfile
+import sys
 import tomllib
 import zipfile
 
@@ -37,8 +39,10 @@ def pack(cpu, mode):
     payload = Path('build/rcd')/cpu/'release/payload'
     if not (payload/'runtime').is_file():
         raise SystemExit(f'Build {cpu} with --release first')
-    if cpu == 'aarch64' and mode == 'offline':
-        raise SystemExit('ARM64 requires a matching local dependency tree')
+    if cpu == 'aarch64':
+        arm_archive = Path(os.getenv('RCD_ARM64_DEPS_ARCHIVE', 'build/pack-cache/arm64-deps.tar.gz'))
+        if not arm_archive.is_file():
+            raise SystemExit(f'Missing build input {arm_archive}. See docs/packages.md.')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(payload, root/'payload')
@@ -68,10 +72,23 @@ def pack(cpu, mode):
             (root/'cache').mkdir()
             for name,path in deps.items():
                 shutil.copyfile(path,root/'cache'/name)
+        else:
+            sys.path.insert(0, str(Path('installer').resolve()))
+            from prepare import check_deps, verify
+            with tempfile.TemporaryDirectory() as staging:
+                tree = Path(staging)
+                with tarfile.open(arm_archive) as archive:
+                    archive.extractall(tree, filter='data')
+                verify(tree/'rcd/noble/ld-linux-aarch64.so.1', cpu)
+                check_deps(tree, cpu)
+            (root/'cache').mkdir()
+            shutil.copyfile(arm_archive, root/'cache/arm64-deps.tar.gz')
         hashes = {str(p.relative_to(root/'payload')):sha(p) for p in sorted((root/'payload').rglob('*')) if p.is_file()}
         info = dict(version=VERSION, platforms=['linux','wsl2'], cpu=cpu,
-                    bundled_dependencies=cpu=='x86_64', sha256=hashes,
+                    bundled_dependencies=True, sha256=hashes,
                     runtime_lock_sha256=sha(root/'tools/packages/runtime.lock.json'))
+        if cpu == 'aarch64':
+            info['arm64_dependencies_sha256'] = sha(root/'cache/arm64-deps.tar.gz')
         (root/'package.json').write_text(json.dumps(info,indent=2)+'\n')
         name = f'radeon-cuda-docker-{VERSION}-{arch}'
         if mode == 'offline':
@@ -93,8 +110,6 @@ if __name__ == '__main__':
     parser.add_argument('targets', nargs='+', choices=('x86_64','aarch64'), metavar='CPU', help='x86_64 or aarch64')
     args = parser.parse_args()
     mode, targets = args.mode, args.targets
-    if mode=='offline' and 'aarch64' in targets:
-        parser.error('offline packages support x86_64 only')
     DIST.mkdir(exist_ok=True)
     sums = [line for cpu in targets for line in pack(cpu,mode)]
     (DIST/'SHA256SUMS').write_text(''.join(sums))

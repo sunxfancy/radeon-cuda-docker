@@ -29,8 +29,8 @@ Create the archives in dist. Implies -Release.
 Use only dependencies that are already cached.
 
 .PARAMETER BundleDeps
-Create the explicitly named offline variant of the self-contained x86_64 package. Implies
--Package. Requires -Arch x86_64 on other CPUs and cannot be used with all.
+Create the explicitly named offline variant of the self-contained package. Implies
+-Package.
 
 .PARAMETER Clean
 Delete build/rcd first. On its own it only cleans. The download cache in

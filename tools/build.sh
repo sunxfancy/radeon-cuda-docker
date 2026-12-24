@@ -26,7 +26,7 @@ Options:
   --package       create archives in dist/, bundling x86_64 runtime dependencies. Implies --release
   --offline       use only dependencies that are already cached
   --bundle-deps   create an x86_64 package that contains the third-party
-                  archives. Implies --package. Not available for ARM64
+                  archives. Implies --package.
   --clean         delete build/rcd first. On its own it only cleans. The
                   download cache in build/pack-cache is kept
   -h, --help      show this help

@@ -7,7 +7,7 @@
 | ZIP | 平台 | 依赖来源 |
 | --- | --- | --- |
 | `radeon-cuda-docker-<版本>-x86_64.zip` | Linux 和 Windows WSL2 | 随包归档，也可提供本地依赖 |
-| `radeon-cuda-docker-<版本>-arm64.zip` | Linux 和 Windows WSL2 | 实验性，须提供本地 ARM64 依赖 |
+| `radeon-cuda-docker-<版本>-arm64.zip` | Linux 和 Windows WSL2 | 实验性，内置 ARM64 依赖 |
 
 同一 CPU 架构在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原来的四个分平台包和旧版安装脚本。以下新参数仅适用于新版脚本与对应的 ZIP。
 
@@ -16,7 +16,7 @@
 
 ## 从 GitHub Release 安装（x86-64）
 
-下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。ARM64 需要自备依赖。
+下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。两种架构均内置依赖。
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -110,7 +110,7 @@ python3 tools/verify_packages.py
 
 ## 本地依赖与实验性 ARM64
 
-ARM64 包需要在 `package.json` 旁准备可信的 ARM64 `deps/` 目录，保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
+构建 ARM64 包时，将下列目录置于 tar 归档根目录，保存为 `build/pack-cache/arm64-deps.tar.gz` 或通过 `RCD_ARM64_DEPS_ARCHIVE` 指定路径。发布构建从仓库变量 `RCD_ARM64_DEPS_URL` 和 `RCD_ARM64_DEPS_SHA256` 读取 HTTPS 地址和摘要。安装器读取包内副本。归档须保留符号链接与执行权限。当前锁定的 x86-64 归档无法提供这些文件。安装器会通过 `installer/prepare.py` 检查关键 ELF 文件。
 
 ```text
 deps/

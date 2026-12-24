@@ -7,7 +7,7 @@ Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `
 | ZIP | Platforms | Dependencies |
 | --- | --- | --- |
 | `radeon-cuda-docker-<version>-x86_64.zip` | Linux and Windows WSL2 | Bundled archives or local directory |
-| `radeon-cuda-docker-<version>-arm64.zip` | Linux and Windows WSL2 | Experimental, local ARM64 dependencies required |
+| `radeon-cuda-docker-<version>-arm64.zip` | Linux and Windows WSL2 | Experimental, includes ARM64 dependencies |
 
 Both platforms use the same ZIP for a given CPU. Published v0.1.0 retains its four platform archives and older scripts. The following options apply to the new scripts and their matching ZIPs.
 
@@ -16,7 +16,7 @@ Both platforms use the same ZIP for a given CPU. Published v0.1.0 retains its fo
 
 ## Install from GitHub Releases (x86-64)
 
-Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation. ARM64 needs locally supplied dependencies.
+Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation. Both packages include their dependencies.
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -123,7 +123,7 @@ The full offline installation has not been validated. Review vendor terms before
 
 ## Local dependencies and experimental ARM64
 
-The ARM64 ZIP requires a trusted ARM64 dependency tree under `deps/` beside `package.json`. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
+Supply the ARM64 dependency tree at build time as `build/pack-cache/arm64-deps.tar.gz`, or set `RCD_ARM64_DEPS_ARCHIVE` to its path. Put the directories below at the archive root. For release builds configure the repository variables `RCD_ARM64_DEPS_URL` and `RCD_ARM64_DEPS_SHA256` with the HTTPS URL and checksum. The installer reads the bundled archive. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
 
 ```text
 deps/

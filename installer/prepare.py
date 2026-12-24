@@ -15,8 +15,7 @@ libelf1t64, libnuma1 and libzstd1. The package must match the CPU of this
 machine. A source checkout has no package.json and cannot be used.
 
 Pass --deps-dir DIR for a trusted prepared Linux dependency tree. Otherwise
-use an adjacent deps/ tree, bundled x86-64 archives.
-ARM64 requires a local tree. See docs/packages.md.
+use an adjacent deps/ tree or the bundled dependency archives. See docs/packages.md.
 
 --check never downloads anything. It verifies the bundled archives or local dependency tree. It does not test the GPU.
 
@@ -126,7 +125,7 @@ def prepare(dst, info, files, system, local):
     check_deps(dst,info['cpu'])
 
 
-def main():
+def main(staging):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('system',choices=['linux','wsl2'],help='target Docker environment')
     parser.add_argument('--deps-dir',type=Path,help='trusted prepared dependency tree')
@@ -159,7 +158,13 @@ def main():
         verify(local/'rcd/noble'/loader,cpu)
         check_deps(local,cpu)
     elif cpu=='aarch64':
-        sys.exit('Experimental ARM64 kit requires a trusted ARM64 deps/ tree. See docs/packages.md')
+        archive = ROOT/'cache/arm64-deps.tar.gz'
+        if not archive.is_file() or sha(archive) != info.get('arm64_dependencies_sha256'):
+            sys.exit('Missing or corrupt bundled ARM64 dependencies')
+        if not args.check:
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(staging, filter='data')
+            local = staging
     else:
         if not info['bundled_dependencies']:
             sys.exit('Missing bundled x86_64 dependencies. Use a complete package or --deps-dir.')
@@ -181,4 +186,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with tempfile.TemporaryDirectory() as tmp:
+        main(Path(tmp))
