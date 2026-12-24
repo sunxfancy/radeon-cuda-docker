@@ -69,11 +69,11 @@ Docker Desktop 重建引擎配置时可能丢失自定义 runtime。Windows 安�
 
 x86-64 依赖归档位于解压目录的 `cache/`。解包后的库部署在 Docker 引擎所见的 `/var/lib/docker/radeon-cuda/native/`，由 runtime 在容器启动时只读挂载。要核对容器实际看到的路径并执行 GPU 内核测试，请参阅[挂载表和真机验证步骤](docker-mounts.cn.md)。
 
-先确认输出中包含 `radeon-cuda`。再将 IMAGE 替换成本地可信、CPU 架构匹配且带 CUDA 的 PyTorch 镜像标签。张量求和结果应为 6。
+先确认输出中包含 `radeon-cuda`。以下断网测试使用本地 PyTorch 2.9.1 CUDA 13 镜像。cudnn 配置使用随包加载器启动 Python。张量求和应为 6。
 
 ```sh
 docker info --format '{{json .Runtimes}}'
-docker run --rm --runtime=radeon-cuda IMAGE python -c "import torch; print(torch.arange(4, device='cuda').sum().item())"
+docker run --rm --pull=never --network none --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; x=torch.arange(4,device='cuda'); total=x.sum().item(); print(torch.cuda.get_device_name(0), total); assert total == 6"
 ```
 
 注销 Runtime 时，Windows 执行 `./installer/install-radeon-cuda.ps1 -Unregister` ，Linux 执行 `sudo bash installer/install-radeon-cuda.sh --uninstall`。已部署的文件和缓存可能仍会保留。

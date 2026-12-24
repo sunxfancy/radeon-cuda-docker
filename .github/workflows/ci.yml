@@ -29,6 +29,7 @@ jobs:
       - name: Parse PowerShell entry points
         shell: pwsh
         run: |
+          ./installer/test-release-modes.ps1
           ./tests/integration/test.ps1 -List
           Get-ChildItem tests/integration -Recurse -Filter *.ps1 | ForEach-Object {
             [void][scriptblock]::Create((Get-Content -Raw $_.FullName))

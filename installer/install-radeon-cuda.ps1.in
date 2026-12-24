@@ -4,8 +4,8 @@
 [CmdletBinding()]
 param([switch]$RepairRegistration, [switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
 $ErrorActionPreference = 'Stop'
+if (@($Check, $Unregister, $RepairRegistration).Where({ $_.IsPresent }).Count -gt 1) { throw 'Choose one mode.' }
 if (!$IsWindows) { throw 'Use the Linux installer on Linux.' }
-if (([int]$Check + [int]$Unregister + [int]$RepairRegistration) -gt 1) { throw 'Choose one mode.' }
 $version = '@VERSION@'
 $cpu = wsl.exe -d docker-desktop -e uname -m
 if ($LASTEXITCODE) { throw 'Start Docker Desktop with WSL2.' }
