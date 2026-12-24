@@ -1,19 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Check the two standard packages in dist/ before they are published.
+"""Check the standard x86-64 package in dist/ before they are published.
 
 From the repository root on x86-64 Linux or WSL, with Python 3.12+:
-    bash tools/build.sh --arch all --package --test
+    bash tools/build.sh --arch x86_64 --package --test
     python3 tools/verify_packages.py
 
-dist/SHA256SUMS must list two shared ZIPs for
-x86-64 and ARM64. The x86-64 ZIP includes pinned runtime dependencies.
+dist/SHA256SUMS must list one shared x86-64 ZIP. The x86-64 ZIP includes pinned runtime dependencies.
 
 For each archive this checks:
     - the archive checksum and the platform and CPU in package.json
     - that the x86-64 ZIP includes its dependency cache
     - the checksum and ELF architecture of every payload file
     - that installer/prepare.py --check accepts a usable package
-    - that it rejects a wrong CPU, missing ARM64 deps/ and a damaged file
+    - that it rejects a wrong CPU, missing local dependencies and a damaged file
 
 Archives are unpacked into a temporary directory. Docker is not used and
 nothing is installed. The first failed check stops with a nonzero status.
@@ -49,15 +48,14 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
         root, = Path(tmp).iterdir()
         meta = json.loads((root/'package.json').read_text())
         cpu = meta['cpu']
-        arch = {'x86_64':'x86_64','aarch64':'arm64'}[cpu]
-        assert name == f"radeon-cuda-docker-{meta['version']}-{arch}.zip"
+        assert cpu == 'x86_64'
+        assert name == f"radeon-cuda-docker-{meta['version']}-{cpu}.zip"
         assert root.name == archive.stem
-        assert meta['platforms'] == ['linux','wsl2'] and meta['bundled_dependencies']
+        expected_platforms = ['linux','wsl2']
+        assert meta['platforms'] == expected_platforms and meta['bundled_dependencies']
         for suffix in ('sh','ps1'):
             assert (root/'installer'/('install-radeon-cuda.'+suffix)).is_file()
         assert (root/'cache').is_dir()
-        if cpu == 'aarch64':
-            assert archive_digest(root/'cache/arm64-deps.tar.gz') == meta['arm64_dependencies_sha256']
         assert not (root/'.local').exists()
         assert {'runtime','hook/bin/rcd-het','hook/libcuda.so.1','aot/lib/flash.so'} <= meta['sha256'].keys()
         for path,checksum in meta['sha256'].items():
@@ -65,7 +63,7 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
             assert hashlib.sha256(data).hexdigest() == checksum
             if path != 'hook/version':
                 assert data[:6] == b'\x7fELF\x02\x01'
-                assert int.from_bytes(data[18:20],'little') == {'aarch64':183,'x86_64':62}[cpu]
+                assert int.from_bytes(data[18:20],'little') == 62
         for system in meta['platforms']:
             assert (system,cpu) not in seen
             seen.add((system,cpu))
@@ -84,4 +82,4 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
                 assert result.returncode and 'Corrupt payload' in result.stderr
                 binary.write_bytes(original)
             print('Verified',system,name)
-assert len(seen)==4
+assert seen == {('linux','x86_64'), ('wsl2','x86_64')}

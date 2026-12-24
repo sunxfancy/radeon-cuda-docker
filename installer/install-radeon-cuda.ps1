@@ -86,7 +86,7 @@ try {
         $packaged=Test-Path package.json
         $cpu=if ($packaged) {(Get-Content -Raw package.json|ConvertFrom-Json).cpu} else {'x86_64'}
         $engineCpu=wsl -d docker-desktop -e uname -m
-        if ($LASTEXITCODE -or $engineCpu -ne $cpu) {throw "Expected Docker Desktop WSL2 $cpu"}
+        if ($LASTEXITCODE -or $cpu -ne 'x86_64' -or $engineCpu -ne $cpu) {throw "Expected Docker Desktop WSL2 $cpu"}
         wsl -d docker-desktop -e sh -c 'test -c /dev/dxg && test -x /proc/$(pidof dockerd)/root/usr/bin/runc'
         if ($LASTEXITCODE) {throw 'Expected /dev/dxg and runc'}
         if ($DepsDir -and !$packaged) {throw 'DepsDir requires an installation package'}

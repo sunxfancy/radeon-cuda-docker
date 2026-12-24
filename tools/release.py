@@ -13,40 +13,33 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
 if len(sys.argv) > 1 and sys.argv[1] != "v" + version:
     sys.exit("Release tag must match runtime/Cargo.toml")
 lines = (dist/"SHA256SUMS").read_text().splitlines()
-if len(lines) != 2:
-    sys.exit("Build both standard ZIPs first")
-digests = {}
-part_counts = {}
+if len(lines) != 1:
+    sys.exit("Build the standard x86_64 ZIP first")
 # GitHub release assets must each fit below 2 GiB.
 part_size = 1536 * 1024**2
 publish = dist/'publish'
 publish.mkdir(exist_ok=False)
-for cpu in ("x86_64", "arm64"):
-    name = f"radeon-cuda-docker-{version}-{cpu}.zip"
-    path = dist/name
-    with path.open('rb') as f:
-        sha = hashlib.file_digest(f, 'sha256').hexdigest()
-    count = (path.stat().st_size + part_size - 1) // part_size
-    part_counts[cpu] = count
-    if count == 1:
-        (publish/name).hardlink_to(path)
-    else:
-        with path.open('rb') as src:
-            for i in range(count):
-                with (publish/f'{name}.part{i+1:03}').open('wb') as out:
-                    remaining = part_size
-                    while remaining and (chunk := src.read(min(remaining, 1024**2))):
-                        out.write(chunk)
-                        remaining -= len(chunk)
-    if f"{sha}  {name}" not in lines:
-        sys.exit(f"Missing or invalid checksum for {name}")
-    digests[cpu] = sha
+name = f"radeon-cuda-docker-{version}-x86_64.zip"
+path = dist/name
+with path.open('rb') as f:
+    sha = hashlib.file_digest(f, 'sha256').hexdigest()
+count = (path.stat().st_size + part_size - 1) // part_size
+if count == 1:
+    (publish/name).hardlink_to(path)
+else:
+    with path.open('rb') as src:
+        for i in range(count):
+            with (publish/f'{name}.part{i+1:03}').open('wb') as out:
+                remaining = part_size
+                while remaining and (chunk := src.read(min(remaining, 1024**2))):
+                    out.write(chunk)
+                    remaining -= len(chunk)
+if f"{sha}  {name}" not in lines:
+    sys.exit(f"Missing or invalid checksum for {name}")
 for script in ("sh", "ps1"):
     entry = f"install-radeon-cuda.{script}"
     template = (Path("installer")/(entry+".in")).read_text().replace("@VERSION@",version)
-    for cpu, sha in digests.items():
-        template = template.replace(f"@SHA256_{cpu}@",sha)
-        template = template.replace(f"@PARTS_{cpu}@", str(part_counts[cpu]))
+    template = template.replace("@SHA256_x86_64@", sha).replace("@PARTS_x86_64@", str(count))
     data = template.encode()
     (dist/entry).write_bytes(data)
     (publish/entry).write_bytes(data)

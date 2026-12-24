@@ -11,7 +11,6 @@ $cpu = wsl.exe -d docker-desktop -e uname -m
 if ($LASTEXITCODE) { throw 'Start Docker Desktop with WSL2.' }
 switch ($cpu) {
     'x86_64' { $arch='x86_64'; $sha='@SHA256_x86_64@'; $parts='@PARTS_x86_64@' }
-    'aarch64' { $arch='arm64'; $sha='@SHA256_arm64@'; $parts='@PARTS_arm64@' }
     default { throw "Unsupported CPU: $cpu" }
 }
 if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }

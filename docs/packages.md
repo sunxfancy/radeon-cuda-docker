@@ -7,16 +7,15 @@ Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `
 | ZIP | Platforms | Dependencies |
 | --- | --- | --- |
 | `radeon-cuda-docker-<version>-x86_64.zip` | Linux and Windows WSL2 | Bundled archives or local directory |
-| `radeon-cuda-docker-<version>-arm64.zip` | Linux and Windows WSL2 | Experimental, includes ARM64 dependencies |
 
-Both platforms use the same ZIP for a given CPU. Published v0.1.0 retains its four platform archives and older scripts. The following options apply to the new scripts and their matching ZIPs.
+The x86-64 ZIP serves both platforms. Published v0.1.0 retains its four platform archives and older scripts. The following options apply to the new scripts and their matching ZIPs.
 
 - Check a local ZIP with `./install-radeon-cuda.ps1 -PackagePath ./package.zip -Check` or `bash install-radeon-cuda.sh --package-path ./package.zip --check`. The release scripts pin the version and digest. For manual extraction, run the scripts in the extracted installer directory.
 - Use `-DepsDir /opt/rcd-deps` or `--deps-dir /opt/rcd-deps` for a prepared tree as shown below. Windows expects an absolute path inside WSL Ubuntu. Without this option the installer checks for an adjacent deps/ tree before using bundled x86-64 archives.
 
 ## Install from GitHub Releases (x86-64)
 
-Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation. Both packages include their dependencies.
+Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation.
 
 **Windows / Docker Desktop (PowerShell 7)**
 
@@ -94,36 +93,34 @@ To remove registration, run `./installer/install-radeon-cuda.ps1 -Unregister` on
 
 ## Build from a source checkout
 
-On Ubuntu 24.04 x86-64, install stable Rust via rustup. Install both targets where Cargo runs. WSL falls back to cargo.exe when Linux Cargo is absent.
+On Ubuntu 24.04 x86-64, install stable Rust via rustup. Install the x86_64 musl target where Cargo runs. WSL falls back to cargo.exe when Linux Cargo is absent.
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential cmake clang python3 curl dpkg g++-aarch64-linux-gnu
-rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-bash tools/build.sh --arch all --package --test
+sudo apt-get install build-essential cmake clang python3 curl dpkg
+rustup target add x86_64-unknown-linux-musl
+bash tools/build.sh --arch x86_64 --package --test
 python3 tools/verify_packages.py
 ```
 
 PowerShell 7 build command after setup
 
 ```powershell
-./tools/build.ps1 -Arch all -Package -Test
+./tools/build.ps1 -Arch x86_64 -Package -Test
 ```
 
-Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects both standard ZIPs. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
+Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects the standard x86_64 ZIP. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
 
 | Bash option | PowerShell | Effect |
 | --- | --- | --- |
-| `--arch arm64` | `-Arch arm64` | Build one CPU for Linux and WSL2. Also accepts x86_64. |
 | `--offline` | `-Offline` | Use populated Cargo and build/pack-cache caches during the build. |
 | `--bundle-deps --arch x86_64` | `-BundleDeps -Arch x86_64` | Include pinned vendor archives for private offline installation. System packages are still required. |
 | `--clean` | `-Clean` | Delete build/rcd while retaining the download cache. |
 
 The full offline installation has not been validated. Review vendor terms before redistributing dependencies.
 
-## Local dependencies and experimental ARM64
+## Local dependency tree
 
-Supply the ARM64 dependency tree at build time as `build/pack-cache/arm64-deps.tar.gz`, or set `RCD_ARM64_DEPS_ARCHIVE` to its path. Put the directories below at the archive root. For release builds configure the repository variables `RCD_ARM64_DEPS_URL` and `RCD_ARM64_DEPS_SHA256` with the HTTPS URL and checksum. The installer reads the bundled archive. Preserve symbolic links and executable permissions. The pinned x86-64 archives cannot supply these files. The installer checks selected ELF files in `installer/prepare.py` before staging.
 
 ```text
 deps/
@@ -131,11 +128,9 @@ deps/
 │   ├── zluda/
 │   ├── opt/rocm-7.2.1/
 │   ├── deps/
-│   └── noble/                 # ld-linux-aarch64.so.1 or ld-linux-x86-64.so.2 + glibc
+│   └── noble/                 # ld-linux-x86-64.so.2 + glibc
 ├── blas/opt/rocm-7.2.1/
 ├── dnn/opt/rocm-7.2.1/
 ├── aot/lib/                   # AOTriton 0.15 + GPU images
 └── hook/bin/                  # ptxas, nvdisasm, cuobjdump
 ```
-
-ARM64 GPU execution remains unverified on both platforms. WSL2 also requires ARM64 DXG support. If preflight reports an architecture mismatch, check the Docker engine CPU and the archive name before replacing any libraries.

@@ -6,7 +6,7 @@
 # build and package in one step is: bash tools/build.sh --package
 #
 # Usage:
-#   bash tools/package.sh online x86_64 [aarch64]
+#   bash tools/package.sh online x86_64
 #   bash tools/package.sh offline x86_64
 #   bash tools/package.sh --help
 set -euo pipefail
