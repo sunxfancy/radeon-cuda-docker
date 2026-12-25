@@ -55,3 +55,14 @@ VOTE.ANY R2, PT, P1
 >>>
 activemask.b32 %tmp;
 vote.sync.ballot.b32 %r2, %p1, %tmp;
+
+<<< match_all format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MATCH.ALL PT, R7, R2
+>>>
+activemask.b32 %t1;
+match.all.sync.b32 %r7|%cond, %r2, %t1;
+
+<<< movmatrix format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOVM.16.MT88 R7, R4
+>>>
+movmatrix.sync.aligned.m8n8.trans.b16 %r7, %r4;

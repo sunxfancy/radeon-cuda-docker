@@ -73,6 +73,13 @@ or immediate operands whose value comes from the machine code.
 
 The listing path also recovers the SM80 forms that ptxas emits for scalar and packed half arithmetic, unsigned `dp4a`/`dp2a`, extra global and shared atomics, additional special registers, `tld4`, surface loads, `match.all`, `movmatrix`, and the shared arrive used by `mbarrier`. A successful round trip means the recovered PTX reassembles for SM80. It does not by itself prove numerical equivalence.
 
+The golden cases for those forms live in the conversion, bits, registers, warp, synchronization, shared and invalid fixtures. With `ptxas` and `cuobjdump` on PATH, [instruction_roundtrip.ptx](tests/instruction_roundtrip.ptx) checks that each recovered entry reassembles:
+
+```sh
+cargo test --locked --manifest-path lift/Cargo.toml --test cli recovered_instruction_forms_reassemble -- --ignored --exact --nocapture
+```
+
+
 The CPU test `all_lop3_truth_tables` interprets the emitted Boolean PTX
 subset and checks all 256 lookup tables with two sets of 32-bit inputs.
 It computes the expected bit independently using the three input bits

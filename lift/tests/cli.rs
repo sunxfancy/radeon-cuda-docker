@@ -215,3 +215,77 @@ fn texture_relocations_are_scoped_to_the_entry() {
         assert!(!text.contains(other));
     }
 }
+
+#[test]
+#[ignore = "requires ptxas and cuobjdump on PATH"]
+fn recovered_instruction_forms_reassemble() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/instruction_roundtrip.ptx");
+    let cubin = dir.path().join("input.cubin");
+    let assemble = |src: &Path, dest: &Path| {
+        let result = Command::new("ptxas")
+            .arg("-arch=sm_80")
+            .arg(src)
+            .arg("-o")
+            .arg(dest)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    assemble(&source, &cubin);
+    for (kernel, fragments) in [
+        (
+            "half_ops",
+            &["add.f16x2", "fma.rn.f64", "setp.geu.f16x2"][..],
+        ),
+        ("integer_ops", &["dp4a.", "dp2a.lo", "sad."]),
+        (
+            "specials",
+            &["%lanemask_eq", "%nsmid", "%warpid", "%clock64"][..],
+        ),
+        (
+            "atomics",
+            &[
+                "atom.global.max.u32",
+                "atom.global.and.b32",
+                "atom.global.add.f32",
+            ][..],
+        ),
+        (
+            "shared_ops",
+            &["atom.shared.cas.b32", "mbarrier.arrive.shared.b64"][..],
+        ),
+        (
+            "warp_matrix",
+            &[
+                "match.all.sync.b32",
+                "movmatrix.sync.aligned.m8n8.trans.b16",
+                "mma.sync.aligned.m16n8k16",
+                ".version 7.8",
+            ][..],
+        ),
+        ("gather", &[".global .texref tex0;", "tld4.r.2d.v4.f32.f32"]),
+        (
+            "surface",
+            &[".global .surfref surf0;", "suld.b.2d.b32.trap"],
+        ),
+    ] {
+        let output = Command::new(TOOL)
+            .arg("--ptx")
+            .arg(&cubin)
+            .arg(kernel)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{kernel}: {output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        for fragment in fragments {
+            assert!(
+                text.contains(fragment),
+                "{kernel} missing {fragment} in {text}"
+            );
+        }
+        let recovered = dir.path().join(format!("{kernel}.ptx"));
+        fs::write(&recovered, text).unwrap();
+        assemble(&recovered, &dir.path().join(format!("{kernel}.cubin")));
+    }
+}

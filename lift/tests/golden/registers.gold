@@ -87,3 +87,52 @@ mov.u32 %u4, %ctaid.x;
 CS2R R4, SRZ
 >>>
 mov.b64 {%r4, %r5}, 0;
+
+<<< eqmask format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_EQMASK
+>>>
+mov.u32 %r2, %lanemask_eq;
+
+<<< lemask format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_LEMASK
+>>>
+mov.u32 %r2, %lanemask_le;
+
+<<< gtmask format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R2, SR_GTMASK
+>>>
+mov.u32 %r2, %lanemask_gt;
+
+<<< virtid format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+S2R R0, SR_VIRTID
+>>>
+mov.u32 %tmp, %warpid;
+shl.b32 %tmp, %tmp, 8;
+mov.u32 %nt, %smid;
+shl.b32 %nt, %nt, 20;
+or.b32 %r0, %tmp, %nt;
+
+<<< clock64 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+CS2R R4, SR_CLOCKLO
+>>>
+mov.u64 %wide, %clock64;
+mov.b64 {%r4, %r5}, %wide;
+
+<<< globaltimer format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+CS2R R4, SR_GLOBALTIMERLO
+>>>
+mov.u64 %wide, %globaltimer;
+mov.b64 {%r4, %r5}, %wide;
+
+<<< nsmid format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R5, c[0x0][0x10c]
+>>>
+mov.u32 %t1, %nsmid;
+mov.b32 %r5, %t1;
+
+<<< gridid format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+MOV R5, c[0x0][0x30]
+>>>
+mov.u64 %wide, %gridid;
+mov.b64 {%t1, %nt}, %wide;
+mov.b32 %r5, %t1;

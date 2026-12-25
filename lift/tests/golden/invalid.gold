@@ -57,3 +57,13 @@ error: 0x0: LDC R0, c[0x0][0x160] (argument 0 width 4 [(0, 2)])
 HMMA.1688.F32 R0, R2, R4, R6
 >>>
 error: 0x0: HMMA.1688.F32 R0, R2, R4, R6 (unsupported HMMA.1688.F32)
+
+<<< unresolved_gather format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+TLD4.SCR.R RZ, R7, R0, R7, 0x0, 0x5c, 2D, 0x1
+>>>
+error: 0x0: TLD4.SCR.R RZ, R7, R0, R7, 0x0, 0x5c, 2D, 0x1 (unresolved texture binding)
+
+<<< unresolved_surface format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
+SULD.D.BA.2D.STRONG.SM.TRAP R7, [R6], 0x0, 0x5c
+>>>
+error: 0x0: SULD.D.BA.2D.STRONG.SM.TRAP R7, [R6], 0x0, 0x5c (unresolved surface binding)

@@ -50,3 +50,16 @@ STS [R2-0x4], R4
 >>>
 mad.lo.u32 %ptr, %r2, 1, %smem;
 st.shared.u32 [%ptr+-4], %r4;
+
+<<< shared_cas format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+ATOMS.CAS R9, [RZ], R8, R9
+>>>
+add.u32 %ptr, %smem, 0;
+atom.shared.cas.b32 %r9, [%ptr+0], %r8, %r9;
+
+<<< mbarrier_arrive format=sass arch=sm80 kernel=probe args=- shared=1024 expect=body
+ATOMS.ARRIVE.64 R2, [URZ]
+>>>
+add.u32 %ptr, %smem, 0;
+mbarrier.arrive.shared.b64 %prod, [%ptr+0];
+mov.b64 {%r2, %r3}, %prod;
