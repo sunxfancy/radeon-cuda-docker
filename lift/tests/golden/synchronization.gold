@@ -83,3 +83,28 @@ ATOMG.E.INC.STRONG.GPU PT, RZ, [R2.64+0x4], R7
 >>>
 mov.b64 %wide, {%r2, %r3};
 atom.global.inc.u32 %t1, [%wide+4], %r7;
+
+<<< barrier_popc format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+BAR.RED.POPC.DEFER_BLOCKING 0x0, P0
+B2R.RESULT R7
+>>>
+bar.red.popc.u32 %bar_count, 0, %p0;
+mov.b32 %r7, %bar_count;
+
+<<< atomic_max format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.MAX.STRONG.GPU PT, R7, [R2.64], R5
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.max.u32 %r7, [%wide], %r5;
+
+<<< atomic_and format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.AND.STRONG.GPU PT, R7, [R2.64], R5
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.and.b32 %r7, [%wide], %r5;
+
+<<< atomic_f32 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU PT, R7, [R2.64], R5
+>>>
+mov.b64 %wide, {%r2, %r3};
+atom.global.add.f32 %r7, [%wide], %r5;

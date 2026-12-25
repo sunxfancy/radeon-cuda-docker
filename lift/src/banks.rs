@@ -28,8 +28,11 @@ pub(super) fn read(elf: &object::File<'_>, kernel: &str) -> Result<Banks, String
     if let Some(rel) = elf.section_by_name(&format!(".rel.nv.constant0.{kernel}")) {
         let mut records = rel.data().map_err(|e| e.to_string())?.chunks_exact(16);
         for record in &mut records {
-            // ELF64_Rel with R_CUDA_TEX_HEADER_INDEX.
-            if u32::from_le_bytes(record[8..12].try_into().unwrap()) != 6 {
+            // ELF64_Rel with R_CUDA_TEX_HEADER_INDEX (6) or the surface header (0x34).
+            if !matches!(
+                u32::from_le_bytes(record[8..12].try_into().unwrap()),
+                6 | 0x34
+            ) {
                 continue;
             }
             let slot = i64::from_le_bytes(record[..8].try_into().unwrap());

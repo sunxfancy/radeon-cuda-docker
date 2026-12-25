@@ -76,3 +76,45 @@ F2FP.BF16.PACK_AB R0, R1, R2
 cvt.rn.bf16.f32 %ha, %r1;
 cvt.rn.bf16.f32 %hb, %r2;
 mov.b32 %r0, {%hb, %ha};
+
+<<< f16_from_f32 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2F.F16.F32 R7, R2
+>>>
+cvt.rn.f16.f32 %ha, %r2;
+mov.b32 %r7, {%ha, 0};
+
+<<< bf16_from_f32 format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+F2F.BF16.F32 R7, R2
+>>>
+cvt.rn.bf16.f32 %ha, %r2;
+mov.b32 %r7, {%ha, 0};
+
+<<< half_add format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+HADD2 R7, R0.H0_H0, R5.H0_H0
+>>>
+mov.b32 %tmp, %r0;
+mov.b32 {%ha, %hb}, %tmp;
+mov.b32 %tmp, {%ha, %ha};
+mov.b32 %nt, %r5;
+mov.b32 {%ha, %hb}, %nt;
+mov.b32 %nt, {%ha, %ha};
+add.f16x2 %r7, %tmp, %nt;
+
+<<< half_mul format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+HMUL2 R7, R0, R5
+>>>
+mov.b32 %tmp, %r0;
+mov.b32 %nt, %r5;
+mul.f16x2 %r7, %tmp, %nt;
+
+<<< half_compare format=sass arch=sm80 kernel=probe args=- shared=0 expect=body
+HSETP2.GEU.AND P0, PT, R0.H0_H0, R5.H0_H0, PT
+>>>
+mov.b32 %tmp, %r0;
+mov.b32 {%ha, %hb}, %tmp;
+mov.b32 %tmp, {%ha, %ha};
+mov.b32 %nt, %r5;
+mov.b32 {%ha, %hb}, %nt;
+mov.b32 %nt, {%ha, %ha};
+setp.geu.f16x2 %cond, %tmp, %nt;
+and.pred %p0, %cond, %yes;
