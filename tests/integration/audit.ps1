@@ -27,7 +27,7 @@ try {
     }
     wsl -d Ubuntu -- python3 hook/tools/generate_api.py --check
     if ($LASTEXITCODE) { throw 'Stream policy drift' }
-    docker run @gpu $image bash -ec '/cases/streams && /cases/pitched && /cases/pitched-runtime && /cases/core pool && /cases/core managed && /cases/core graph && /cases/core-runtime'
+    docker run @gpu $image bash -ec '/cases/streams && /cases/pitched && /cases/pitched-runtime && /cases/core pool && /cases/core managed && /cases/core graph && /cases/core nodes && /cases/core-runtime'
     if ($LASTEXITCODE) { throw 'Core driver/runtime regression failed' }
 
     $splitLog = docker run -e LD_PRELOAD=/hook/register.so -e RCD_PER_KERNEL=1 @gpu $image bash -c '/cases/demo && /cases/demo' 2>&1

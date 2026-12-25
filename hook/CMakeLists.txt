@@ -56,7 +56,8 @@ if(RCD_BUILD_DRIVER)
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/zluda_routes.json" "${RCD_CUDA_INCLUDE}/cuda.h"
     VERBATIM)
   add_custom_target(generate_streams DEPENDS "${streams}")
-  add_library(dispatch OBJECT src/driver/streams.c src/driver/pitched.c src/driver/hip_api.c)
+  add_library(dispatch OBJECT src/driver/streams.c src/driver/pitched.c src/driver/hip_api.c
+    src/driver/common.c src/driver/graph_nodes.c)
   add_dependencies(dispatch generate_streams)
   set_target_properties(dispatch PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(dispatch PRIVATE include "${generated}" "${RCD_CUDA_INCLUDE}")
@@ -108,7 +109,16 @@ if(RCD_TESTS)
   add_test(NAME mi_lifecycle COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_mi_reuse.py" "$<TARGET_FILE:mi_test>" "$<TARGET_FILE:fake_mi>")
   if(RCD_BUILD_DRIVER)
+    add_library(fake_cuda SHARED tests/fake_cuda.c)
+    set_target_properties(fake_cuda PROPERTIES OUTPUT_NAME nvcuda
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
+    target_compile_options(fake_cuda PRIVATE -fcf-protection=none)
     add_test(NAME hook_abi COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_abi.py" "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+    add_test(NAME hook_common COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_common.py"
+      "$<TARGET_FILE:driver>" "${CMAKE_CURRENT_BINARY_DIR}/tests")
+    set_tests_properties(hook_common PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/tests")
   endif()
 endif()

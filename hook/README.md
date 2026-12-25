@@ -37,7 +37,7 @@ without CUDA headers, configure a separate build with
 
 | Target | Output | Purpose |
 | --- | --- | --- |
-| driver | libcuda.so.1 | Module loading, library handles, stream, pitched memory and HIP routing |
+| driver | libcuda.so.1 | Module loading, library handles, stream, pitched memory, common stubs and HIP routing |
 | registration | register.so | CUDA runtime registration and launch interception |
 | blas | libcublas.so.12 | cuBLAS pointer mode adapter |
 | dnn | dnn.so | cuDNN descriptor and MIOpen handle support |

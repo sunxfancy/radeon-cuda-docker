@@ -26,10 +26,11 @@ acceleration tests in sequence. It expects the prebuilt demo and static
 binaries from verify-runtime. See .local/verify-*.log for evidence.
 
 * P0 covers explicit streams, events, pitched transfers, managed access,
-  prefetch and ordered pool allocations. Managed range queries remain unsupported.
+  prefetch, managed advice and ordered pool allocations. Managed range queries remain unsupported.
 * P1 exercises graph capture, topology, legacy instantiation, event changes,
-  replay, host callback updates and per-kernel cache reuse. The SM80 lifting
-  limitations below still apply. A graph test does not cover every node type.
+  replay, host callback updates, explicit memcpy/memset/kernel nodes and
+  per-kernel cache reuse. The SM80 lifting limitations below still apply.
+  Array copies and the remaining graph node types stay outside this probe.
 * P2 uses the original CUDA base image for SGEMM, pointer mode changes, C2C
   FFT and COO SpMM. Add -Math to tests/integration/run.ps1 to mount BLAS and math dependencies.
   The pointer mode mirror applies to calls through the versioned cuBLAS 12
@@ -219,6 +220,25 @@ The standalone probes tests/integration/cuda/pitched.cpp and tests/integration/c
 direct exports, versioned driver lookups and libcudart. They check offsets,
 slice pitch, padding, invalid pitch and overflow without loading PyTorch.
 A successful probe covers the tested paths only.
+
+### Common driver stubs
+
+The default driver also covers these frequently used 801 stubs:
+
+- `cuGetErrorName` returns the CUDA 12.8 enumerator spelling. Unknown codes
+  set the output pointer to null and return `CUDA_ERROR_INVALID_VALUE`.
+- `cuOccupancyMaxActiveBlocksPerMultiprocessor` forwards to the provider's
+  `WithFlags` entry with flags 0.
+- `cuMemAdvise` and `cuMemAdvise_v2` accept the six CUDA advice values and
+  device or host locations, then call `hipMemAdvise`.
+- Explicit graph memcpy, memset and kernel nodes convert CUDA parameter
+  layouts to the ROCm 7.2.1 HIP layouts. Kernel nodes unwrap the pinned
+  ZLUDA function object. Array copies, host-to-host copies and unknown
+  function handles stay unsupported.
+
+`tests/integration/cuda/core.cpp nodes` checks error names, occupancy, node
+parameter round trips, launch results and executable memset updates.
+Lookup coverage is still separate from GPU execution.
 
 ## WSL2 smoke test on Radeon AI PRO R9700
 

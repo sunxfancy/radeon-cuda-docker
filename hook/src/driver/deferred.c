@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #define _GNU_SOURCE
 #include "driver_internal.h"
+#include "redirect.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -133,10 +134,14 @@ int cuModuleGetFunction(void **fn,void *mod,const char *name){
         else if(rc!=2){
             rc=ensure_module(v);
             if(!rc)rc=REAL(cuModuleGetFunction)(fn,v->mod,name);
+            if(!rc && fn)rcd_remember_function(*fn);
         }
     }
     pthread_mutex_unlock(&deferred_lock);
-    return v?rc:REAL(cuModuleGetFunction)(fn,mod,name);
+    if(v)return rc;
+    rc=REAL(cuModuleGetFunction)(fn,mod,name);
+    if(!rc && fn)rcd_remember_function(*fn);
+    return rc;
 }
 
 int cuModuleUnload(void *mod){
