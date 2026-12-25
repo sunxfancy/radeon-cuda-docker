@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Minimal provider so the hook can load without ZLUDA. Each export is the
-// x86-64 constant 801 stub that the shim recognizes.
+// exact x86-64 constant 801 stub that the shim recognizes.
 #define STUB(name) \
-    __attribute__((naked)) int name(void) { __asm__("mov $801, %eax; ret"); }
+    __attribute__((naked)) int name(void) { \
+        __asm__ volatile(".byte 0xb8,0x21,0x03,0x00,0x00,0xc3"); \
+    }
 STUB(cuInit)
 STUB(cuGetErrorName)
 STUB(cuOccupancyMaxActiveBlocksPerMultiprocessor)

@@ -112,6 +112,7 @@ if(RCD_TESTS)
     add_library(fake_cuda SHARED tests/fake_cuda.c)
     set_target_properties(fake_cuda PROPERTIES OUTPUT_NAME nvcuda
       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
+    target_compile_options(fake_cuda PRIVATE -fcf-protection=none)
     add_test(NAME hook_abi COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_abi.py" "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
     add_test(NAME hook_common COMMAND "${Python3_EXECUTABLE}" -B
