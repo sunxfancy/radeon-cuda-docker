@@ -29,7 +29,9 @@ root = Path(sys.argv[1])
 driver = inspect(root / "libcuda.so.1", [
     "cuModuleLoadData", "cuLibraryGetModule", "cuLibraryLoadFromFile",
     "cuGetProcAddress_v2", "cuStreamSynchronize_ptsz", "cuMemcpy2DAsync_v2",
-    "cuMemAllocAsync", "rcdLoadKernel",
+    "cuMemAllocAsync", "cuGetErrorName", "cuOccupancyMaxActiveBlocksPerMultiprocessor",
+    "cuMemAdvise", "cuGraphAddKernelNode_v2", "cuGraphAddMemcpyNode",
+    "cuGraphAddMemsetNode", "cuModuleGetFunction", "rcdLoadKernel",
 ], "libnvcuda.so")
 if "cuDeviceComputeCapability" in driver or "cuModuleUnload" in driver:
     raise SystemExit("experimental symbols in default driver")

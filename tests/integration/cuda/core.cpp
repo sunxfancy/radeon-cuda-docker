@@ -84,6 +84,12 @@ static int managed(){
     CALL(cuStreamSynchronize,s);
     CHECK(p[255]!=0x12345678);
     puts("PASS managed prefetch and invalid flag rejection");
+    CALL(cuMemAdvise,a,1024,CU_MEM_ADVISE_SET_PREFERRED_LOCATION,0);
+    CALL(cuMemAdvise,a,1024,CU_MEM_ADVISE_SET_ACCESSED_BY,0);
+    const char *advise_name=nullptr;
+    CALL(cuGetErrorName,CUDA_ERROR_NOT_SUPPORTED,&advise_name);
+    CHECK(!advise_name || strcmp(advise_name,"CUDA_ERROR_NOT_SUPPORTED"));
+    puts("PASS managed advise and error names");
     CALL(cuMemFree_v2,a);
     puts("PASS managed CPU and GPU access");
     return 0;
@@ -191,6 +197,62 @@ static int graph(){
     puts("PASS graph upload, replay and host callback update");
     return 0;
 }
+static int nodes(){
+    const char *name=nullptr;
+    CALL(cuGetErrorName,CUDA_SUCCESS,&name);
+    CHECK(!name || strcmp(name,"CUDA_SUCCESS"));
+    CHECK(F(cuGetErrorName)(CUresult(12345),&name)!=CUDA_ERROR_INVALID_VALUE);
+    CUmodule mod; CUfunction fn; CUdeviceptr dst,src;
+    CALL(cuModuleLoad,&mod,"/rcd/store_tid.ptx");
+    CALL(cuModuleGetFunction,&fn,mod,"store_tid");
+    int blocks=0;
+    CALL(cuOccupancyMaxActiveBlocksPerMultiprocessor,&blocks,fn,256,0);
+    CHECK(blocks<1);
+    CALL(cuMemAlloc_v2,&dst,1024); CALL(cuMemAlloc_v2,&src,1024);
+    CALL(cuMemsetD32Async,src,7,256,s); CALL(cuStreamSynchronize,s);
+    CUgraph g; CUgraphNode copy,fill,kern; CUgraphExec exec;
+    CALL(cuGraphCreate,&g,0);
+    CUDA_MEMCPY3D cp{};
+    cp.srcMemoryType=CU_MEMORYTYPE_DEVICE; cp.srcDevice=src;
+    cp.dstMemoryType=CU_MEMORYTYPE_DEVICE; cp.dstDevice=dst;
+    cp.WidthInBytes=1024; cp.Height=1; cp.Depth=1;
+    CALL(cuGraphAddMemcpyNode,&copy,g,nullptr,0,&cp,nullptr);
+    CUDA_MEMCPY3D got{};
+    CALL(cuGraphMemcpyNodeGetParams,copy,&got);
+    CHECK(got.srcDevice!=src || got.dstDevice!=dst || got.WidthInBytes!=1024);
+    CUDA_MEMSET_NODE_PARAMS ms{};
+    ms.dst=dst; ms.elementSize=4; ms.width=256; ms.height=1; ms.value=9;
+    CALL(cuGraphAddMemsetNode,&fill,g,&copy,1,&ms,nullptr);
+    CUDA_KERNEL_NODE_PARAMS kp{};
+    kp.func=fn; kp.gridDimX=kp.gridDimY=kp.gridDimZ=1;
+    kp.blockDimX=256; kp.blockDimY=kp.blockDimZ=1;
+    void *args[]={&dst}; kp.kernelParams=args;
+    CALL(cuGraphAddKernelNode,&kern,g,&fill,1,&kp);
+    CUDA_KERNEL_NODE_PARAMS kg{};
+    CALL(cuGraphKernelNodeGetParams,kern,&kg);
+    CHECK(kg.func!=fn || kg.blockDimX!=256);
+    CALL(cuGraphInstantiateWithFlags,&exec,g,0);
+    kp.kernelParams=args;
+    CALL(cuGraphExecKernelNodeSetParams,exec,kern,&kp);
+    CALL(cuGraphLaunch,exec,s); CALL(cuStreamSynchronize,s);
+    unsigned out[256]{};
+    CALL(cuMemcpyDtoH_v2,out,dst,sizeof out);
+    for(unsigned i=0;i<256;i++)CHECK(out[i]!=i);
+    CALL(cuGraphExecDestroy,exec); CALL(cuGraphDestroy,g);
+    CALL(cuGraphCreate,&g,0);
+    ms.value=3;
+    CALL(cuGraphAddMemsetNode,&fill,g,nullptr,0,&ms,nullptr);
+    CALL(cuGraphInstantiateWithFlags,&exec,g,0);
+    ms.value=5;
+    CALL(cuGraphExecMemsetNodeSetParams,exec,fill,&ms,nullptr);
+    CALL(cuGraphLaunch,exec,s); CALL(cuStreamSynchronize,s);
+    CALL(cuMemcpyDtoH_v2,out,dst,sizeof out);
+    for(unsigned x:out)CHECK(x!=5);
+    CALL(cuGraphExecDestroy,exec); CALL(cuGraphDestroy,g);
+    CALL(cuModuleUnload,mod); CALL(cuMemFree_v2,dst); CALL(cuMemFree_v2,src);
+    puts("PASS graph memcpy, memset and kernel nodes");
+    return 0;
+}
 int main(int argc,char **argv){
     setbuf(stdout,nullptr);
     lib=dlopen("libcuda.so.1",RTLD_NOW);
@@ -198,7 +260,8 @@ int main(int argc,char **argv){
     CALL(cuInit,0);
     CUcontext ctx; CALL(cuDevicePrimaryCtxRetain,&ctx,0);CALL(cuCtxSetCurrent,ctx);
     CALL(cuStreamCreate,&s,CU_STREAM_NON_BLOCKING);
-    int rc=!strcmp(argv[1],"pool")?pools():!strcmp(argv[1],"managed")?managed():graph();
+    int rc=!strcmp(argv[1],"pool")?pools():!strcmp(argv[1],"managed")?managed():
+           !strcmp(argv[1],"nodes")?nodes():graph();
     CALL(cuStreamDestroy_v2,s);
     return rc;
 }

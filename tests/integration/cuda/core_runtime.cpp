@@ -34,6 +34,8 @@ int main(){
     CHECK(cudaStreamSynchronize(s));
     if(n!=2)return 4;
     CHECK(cudaGraphExecDestroy(exec));CHECK(cudaGraphDestroy(g));
+    const char *ename=cudaGetErrorName(cudaErrorNotSupported);
+    if(!ename || strcmp(ename,"cudaErrorNotSupported"))return 5;
     CHECK(cudaStreamDestroy(s));
     puts("PASS runtime graph and stream callback");
 }

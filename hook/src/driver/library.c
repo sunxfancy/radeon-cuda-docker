@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #define _GNU_SOURCE
 #include "driver_internal.h"
+#include "redirect.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -58,23 +59,43 @@ int cuLibraryGetKernel(void **kernel,void *lib,const char *name){
         struct fn *f=calloc(1,sizeof(*f));
         status=f?cuModuleGetFunction(&f->handle,v->mod,name):2;
         if(status)free(f);
-        else{*kernel=f->handle; f->next=v->functions;v->functions=f;}
+        else{
+            *kernel=f->handle; f->next=v->functions;v->functions=f;
+#ifndef RCD_DEFERRED_TEST
+            rcd_remember_function(f->handle);
+#endif
+        }
     }
     pthread_mutex_unlock(&lock);
-    return v?status:REAL(cuLibraryGetKernel)(kernel,lib,name);
+    if(!v){
+        status=REAL(cuLibraryGetKernel)(kernel,lib,name);
+#ifndef RCD_DEFERRED_TEST
+        if(!status && kernel)rcd_remember_function(*kernel);
+#endif
+    }
+    return status;
 }
 int cuKernelGetFunction(void **func,void *kernel){
     pthread_mutex_lock(&lock);
     for(struct view *v=views;v;v=v->next){
         for(struct fn *f=v->functions;f;f=f->next)if(f->handle==kernel){
             int ok=func && current(v);
-            if(ok)*func=f->handle;
+            if(ok){
+                *func=f->handle;
+#ifndef RCD_DEFERRED_TEST
+                rcd_remember_function(f->handle);
+#endif
+            }
             pthread_mutex_unlock(&lock);
             return ok?0:201;
         }
     }
     pthread_mutex_unlock(&lock);
-    return REAL(cuKernelGetFunction)(func,kernel);
+    int status=REAL(cuKernelGetFunction)(func,kernel);
+#ifndef RCD_DEFERRED_TEST
+    if(!status && func)rcd_remember_function(*func);
+#endif
+    return status;
 }
 int cuLibraryUnload(void *lib){
     pthread_mutex_lock(&lock);

@@ -31,9 +31,9 @@ int cuDeviceGetAttribute(int *, int, int);
 #ifdef RCD_SM90_PROBE
 int cuDeviceComputeCapability(int *, int *, int);
 #endif
+int cuModuleGetFunction(void **, void *, const char *);
 #ifdef RCD_DEFERRED_TEST
 int cuModuleGetGlobal_v2(uint64_t *, size_t *, void *, const char *);
-int cuModuleGetFunction(void **, void *, const char *);
 int cuModuleUnload(void *);
 int cuFuncGetAttribute(int *, int, void *);
 int cuFuncSetAttribute(void *, int, int);

@@ -225,7 +225,17 @@ static void redirect(const char *name,void **p) {
     HOOK(cuLibraryUnload)
     HOOK(cuLibraryLoadData)
     HOOK(cuLibraryLoadFromFile)
+#ifndef RCD_DEFERRED_TEST
+    HOOK(cuModuleGetFunction)
+#endif
 }
+#ifndef RCD_DEFERRED_TEST
+int cuModuleGetFunction(void **fn,void *mod,const char *name){
+    int rc=REAL(cuModuleGetFunction)(fn,mod,name);
+    if(!rc && fn)rcd_remember_function(*fn);
+    return rc;
+}
+#endif
 // Optional inventory of lookup results. A lookup is not proof of invocation.
 static void lookup_result(const char *s,void **p,int version,uint64_t flags,int rc){
     void *before=(!rc && p)?*p:NULL;
@@ -241,7 +251,7 @@ static void lookup_result(const char *s,void **p,int version,uint64_t flags,int 
             if(stub801(native))before=*p=native;
         }
     }
-    if(before){redirect(s,p);stream_redirect(s,p,version,flags);pitch_redirect(s,p,version,flags);hip_redirect(s,p,version,flags);}
+    if(before){redirect(s,p);stream_redirect(s,p,version,flags);pitch_redirect(s,p,version,flags);hip_redirect(s,p,version,flags);common_redirect(s,p,version,flags);graph_redirect(s,p,version,flags);}
     if(!getenv("RCD_API_AUDIT"))return;
     Dl_info info={0},self={0};
     const char *kind="unresolved";
