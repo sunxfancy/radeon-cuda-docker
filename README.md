@@ -18,6 +18,7 @@ These runs used **Windows, WSL2 and Docker Desktop**. The project is experimenta
 
 | Application | Models and frameworks | What ran |
 | --- | --- | --- |
+| Robotics simulation | [NVIDIA Isaac Sim 6.0.1 (official container)](tests/integration/isaac/README.md) | Verified Warp GPU compute and a 90-step GPU PhysX bounce on the R9700 (maximum position difference from CPU: 2 µm). Hydra Storm with HgiVulkan read back a 256×256 USD camera frame. |
 | Speech recognition | [Whisper Base](tests/integration/pytorch/torch_ssui.py) · PyTorch 2.9.1 / Transformers | On the R9700 with `RCD_PROFILE=cudnn` and `RCD_EXPERIMENTAL_SM90=1`, the decoder used GPU gather for token embeddings. All nine output tokens matched CPU on the English speech sample. |
 | Language generation and training | [Qwen2.5-0.5B-Instruct](docs/native-sdpa.md) · PyTorch and Transformers | Native `model.generate()`, single-token decoding with a KV cache, FP16/BF16 attention forward and backward, and short SGD runs |
 | Text to image | [Stable Diffusion 1.5 / DreamShaper 8](docs/reference.md#cudnn-backend-graph-probes-and-stable-diffusion), [SDXL Base 1.0](tests/integration/pytorch/torch_sdxl.py) · Diffusers | Prompt encoding, UNet denoising and VAE decoding to an image |

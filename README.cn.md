@@ -18,6 +18,7 @@ docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1
 
 | 应用 | 模型与框架 | 实际跑通的流程 |
 | --- | --- | --- |
+| 机器人仿真 | [NVIDIA Isaac Sim 6.0.1 官方容器](tests/integration/isaac/README.md) | 在 R9700 上验证了 Warp GPU 计算和 90 步 GPU PhysX 弹跳，位置与 CPU 对照最大相差 2 微米。Hydra Storm 通过 HgiVulkan 读回了 256×256 的 USD 相机图像。 |
 | 语音识别 | [Whisper Base](tests/integration/pytorch/torch_ssui.py) · PyTorch 2.9.1 / Transformers | 在 R9700 上启用 `RCD_PROFILE=cudnn` 和 `RCD_EXPERIMENTAL_SM90=1`，解码器通过 GPU gather 读取词嵌入。英文样本的 9 个输出 token 与 CPU 逐个一致。 |
 | 大语言模型 | [Qwen2.5-0.5B-Instruct](docs/native-sdpa.cn.md) · PyTorch + Transformers | 原生 `model.generate()`、KV Cache 单 Token 解码、FP16/BF16 注意力前向与反向、短程 SGD 训练 |
 | 文生图 | [Stable Diffusion 1.5 / DreamShaper 8](docs/reference.cn.md#cudnn-后端图测试程序与-stable-diffusion)、[SDXL Base 1.0](tests/integration/pytorch/torch_sdxl.py) · Diffusers | 从提示词到成图，执行文本编码、UNet 去噪和 VAE 解码 |
