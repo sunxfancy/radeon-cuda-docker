@@ -39,9 +39,9 @@ LDC R0, c[0x0][0x164]
 error: 0x0: LDC R0, c[0x0][0x164] (argument 4 width 4 [(0, 4), (8, 8)])
 
 <<< unknown_system format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
-LDC R0, c[0x0][0x94]
+LDC R0, c[0x0][0x70]
 >>>
-error: 0x0: LDC R0, c[0x0][0x94] (system constant 148)
+error: 0x0: LDC R0, c[0x0][0x70] (system constant 112)
 
 <<< missing_table format=sass arch=sm80 kernel=probe args=- shared=0 expect=error
 LDC.64 R0, c[0x4][0x70]

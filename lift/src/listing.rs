@@ -129,6 +129,7 @@ fn params(mut data: &[u8]) -> Res<Vec<Arg>> {
 struct Emitter<'a> {
     banks: Option<&'a super::banks::Banks>,
     textures: std::collections::BTreeSet<String>,
+    surfaces: std::collections::BTreeSet<String>,
     used_symbols: std::collections::BTreeSet<usize>,
     args: Vec<Arg>,
     bank: &'a [u8],
@@ -191,6 +192,17 @@ impl Emitter<'_> {
                 }
                 return Ok(dest);
             }
+            if off == 48 {
+                pass(bytes == 4, "gridid width")?;
+                self.line("mov.u64 %wide, %gridid".into());
+                self.line(format!("mov.b64 {{{dest}, %nt}}, %wide"));
+                return Ok(dest);
+            }
+            if (136..264).contains(&off) && off % 4 == 0 {
+                pass(bytes == 4, "envreg width")?;
+                self.line(format!("mov.u32 {dest}, %envreg{}", (off - 136) / 4));
+                return Ok(dest);
+            }
             let sys = match off {
                 0 => "%ntid.x",
                 4 => "%ntid.y",
@@ -200,6 +212,8 @@ impl Emitter<'_> {
                 20 => "%nctaid.z",
                 40 if self.frame > 0 => "%stacktop",
                 40 | 280 => "0",
+                44 => "%dynamic_smem_size",
+                268 => "%nsmid",
                 _ => return Err(format!("system constant {off}")),
             };
             self.line(format!("mov.u32 {dest}, {sys}"));
@@ -387,18 +401,45 @@ impl Emitter<'_> {
         Ok(())
     }
     fn packed_halves(&mut self, a: &str, b: &str) -> Res<()> {
-        for (src, tmp) in [(a, "%tmp"), (b, "%nt")] {
-            if let Some((r, swizzle)) = src.split_once('.') {
-                let half = match swizzle {
-                    "H0_H0" => "%ha",
-                    "H1_H1" => "%hb",
-                    _ => return Err("half swizzle".into()),
-                };
-                self.line(format!("mov.b32 {{%ha, %hb}}, {}", reg(r)?));
-                self.line(format!("mov.b32 {tmp}, {{{half}, {half}}}"));
-            } else {
-                self.line(format!("mov.b32 {tmp}, {}", reg(src)?));
-            }
+        self.pack_half(a, "%tmp")?;
+        self.pack_half(b, "%nt")
+    }
+    fn pack_half(&mut self, src: &str, tmp: &str) -> Res<()> {
+        let mut rest = src;
+        let neg = rest.starts_with('-');
+        if neg {
+            rest = &rest[1..];
+        }
+        if let Some(inner) = rest.strip_prefix('|') {
+            let (reg, tail) = inner.split_once('|').ok_or("half absolute")?;
+            let owned = format!("{reg}{tail}");
+            return self.pack_half_value(&owned, tmp, true, neg);
+        }
+        self.pack_half_value(rest, tmp, false, neg)
+    }
+    fn pack_half_value(&mut self, src: &str, tmp: &str, abs: bool, neg: bool) -> Res<()> {
+        let (base, swizzle) = src.split_once('.').unwrap_or((src, ""));
+        if base.starts_with('R') || base.starts_with("UR") || matches!(base, "RZ" | "URZ") {
+            self.line(format!("mov.b32 {tmp}, {}", reg(base)?));
+        } else if matches!(base, "1" | "0") || base.parse::<i64>().is_ok() {
+            // cuobjdump prints packed half immediates as decimal lane values.
+            // The instruction word stores the two f16/bf16 halves together.
+            self.line(format!("mov.b32 {tmp}, {}", self.raw));
+        } else {
+            return Err(format!("half operand {src}"));
+        }
+        if matches!(swizzle, "H0_H0" | "H1_H1") {
+            self.line(format!("mov.b32 {{%ha, %hb}}, {tmp}"));
+            let half = if swizzle == "H0_H0" { "%ha" } else { "%hb" };
+            self.line(format!("mov.b32 {tmp}, {{{half}, {half}}}"));
+        } else if !swizzle.is_empty() {
+            return Err("half swizzle".into());
+        }
+        if abs {
+            self.line(format!("abs.f16x2 {tmp}, {tmp}"));
+        }
+        if neg {
+            self.line(format!("neg.f16x2 {tmp}, {tmp}"));
         }
         Ok(())
     }
@@ -431,6 +472,7 @@ impl Emitter<'_> {
         }
     }
     fn texture(&mut self, op: &str, x: &[&str]) -> Res<()> {
+        let gather = op.starts_with("TLD4");
         let sample = op == "TEX.SCR.LL";
         let dim_pos = x
             .iter()
@@ -473,7 +515,9 @@ impl Emitter<'_> {
             // PTX uses a four-register tuple for three coordinates.
             coords.extend([reg(x[3])?, reg(x[3])?]);
         }
-        let (modifier, ty, lod) = if sample {
+        let (modifier, ty, lod) = if gather {
+            ("", "f32", String::new())
+        } else if sample {
             (
                 ".level",
                 "f32",
@@ -483,9 +527,17 @@ impl Emitter<'_> {
             ("", "s32", String::new())
         };
         let vals = [self.temp(), self.temp(), self.temp(), self.temp()];
+        let opcode = if gather {
+            let comp = op.rsplit('.').next().unwrap_or("R").to_ascii_lowercase();
+            format!(
+                "tld4.{comp}.{}.v4.f32.f32",
+                dim.to_ascii_lowercase()
+            )
+        } else {
+            format!("tex{modifier}.{}.v4.f32.{ty}", dim.to_ascii_lowercase())
+        };
         self.line(format!(
-            "tex{modifier}.{}.v4.f32.{ty} {{{}}}, [{binding}, {{{}}}]{lod}",
-            dim.to_ascii_lowercase(),
+            "{opcode} {{{}}}, [{binding}, {{{}}}]{lod}",
             vals.join(", "),
             coords.join(", ")
         ));
@@ -502,6 +554,42 @@ impl Emitter<'_> {
                 self.line(format!("mov.b32 {dst}, {value}"));
             }
         }
+        Ok(())
+    }
+
+    fn surface(&mut self, op: &str, x: &[&str]) -> Res<()> {
+        pass(op.contains(".2D") || op.contains(".1D"), "surface dimension")?;
+        let dim = if op.contains(".2D") { "2d" } else { "1d" };
+        let dst = x.first().copied().ok_or("surface destination")?;
+        let addr = x
+            .get(1)
+            .and_then(|v| v.strip_prefix('[').and_then(|v| v.strip_suffix(']')))
+            .ok_or("surface address")?;
+        pass(num(x.get(2).copied().ok_or("surface header bank")?)? == 0, "surface header bank")?;
+        let header = num(x.get(3).copied().ok_or("surface header")?)?;
+        let offset = header * 4;
+        let binding = self
+            .banks
+            .and_then(|b| b.textures.get(&offset))
+            .cloned()
+            .ok_or("unresolved surface binding")?;
+        self.surfaces.insert(binding.clone());
+        let mut coords = vec![reg(addr)?];
+        if dim == "2d" {
+            coords.push(next(addr, 1)?);
+        }
+        let mode = if op.contains(".CLAMP") {
+            "clamp"
+        } else if op.contains(".ZERO") {
+            "zero"
+        } else {
+            "trap"
+        };
+        self.line(format!(
+            "suld.b.{dim}.b32.{mode} {{{}}}, [{binding}, {{{}}}]",
+            reg(dst)?,
+            coords.join(", ")
+        ));
         Ok(())
     }
 
@@ -612,6 +700,14 @@ impl Emitter<'_> {
                 line!("mov.u32 %nt, %clock");
                 line!("shfl.sync.idx.b32 {}, %nt, %tmp, 31, %carry", r!(0));
             }
+            "S2R" | "S2UR" if get(1)? == "SR_VIRTID" => {
+                // Bits 8..13 hold the warp identifier and bits 20..28 the SM id.
+                line!("mov.u32 %tmp, %warpid");
+                line!("shl.b32 %tmp, %tmp, 8");
+                line!("mov.u32 %nt, %smid");
+                line!("shl.b32 %nt, %nt, 20");
+                line!("or.b32 {}, %tmp, %nt", r!(0))
+            }
             "S2R" | "S2UR" => {
                 let src = match get(1)? {
                     "SR_TID.X" => "%tid.x",
@@ -620,15 +716,31 @@ impl Emitter<'_> {
                     "SR_CTAID.X" => "%ctaid.x",
                     "SR_CTAID.Y" => "%ctaid.y",
                     "SR_CTAID.Z" => "%ctaid.z",
-                    "SR_GEMASK" => "%lanemask_ge",
+                    "SR_EQMASK" => "%lanemask_eq",
+                    "SR_LEMASK" => "%lanemask_le",
                     "SR_LTMASK" => "%lanemask_lt",
+                    "SR_GEMASK" => "%lanemask_ge",
+                    "SR_GTMASK" => "%lanemask_gt",
                     "SR_LANEID" => "%laneid",
+                    "SR_VIRTUALSMID" => "%smid",
+                    "SR_SMID" => "%smid",
+                    "SR_SMEMSZ" => "%total_smem_size",
+                    "SR_CLOCKLO" => "%clock",
                     _ => return Err("special register".into()),
                 };
                 line!("mov.u32 {}, {src}", r!(0))
             }
             "CS2R" if op == "CS2R.32" && get(1)? == "SR_CLOCKLO" => {
                 line!("mov.u32 {}, %clock", r!(0))
+            }
+            "CS2R" if matches!(get(1)?, "SR_CLOCKLO" | "SR_GLOBALTIMERLO") => {
+                let src = if get(1)? == "SR_CLOCKLO" {
+                    "%clock64"
+                } else {
+                    "%globaltimer"
+                };
+                line!("mov.u64 %wide, {src}");
+                line!("mov.b64 {}, %wide", pair(get(0)?)?)
             }
             "CS2R" if get(1)? == "SRZ" => line!("mov.b64 {}, 0", pair(get(0)?)?),
             "MOV" => line!("mov.b32 {}, {}", r!(0), v!(1)),
@@ -860,6 +972,20 @@ impl Emitter<'_> {
                 let mask = self.temp();
                 line!("activemask.b32 {mask}");
                 line!("match.any.sync.b32 {}, {}, {mask}", r!(0), r!(1))
+            }
+            "MATCH" if s == "MATCH.ALL" && x.len() == 3 => {
+                let mask = self.temp();
+                line!("activemask.b32 {mask}");
+                let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
+                if get(0)? == "PT" {
+                    line!("match.all.sync.b32 {dst}|%cond, {}, {mask}", r!(2));
+                } else {
+                    line!(
+                        "match.all.sync.b32 {dst}|{}, {}, {mask}",
+                        pred(get(0)?)?,
+                        r!(2)
+                    );
+                }
             }
             "I2IP" if matches!(s, "I2IP.U8.S32.SAT" | "I2IP.S8.S32.SAT") && x.len() == 4 => {
                 let ty = if s == "I2IP.U8.S32.SAT" { "u8" } else { "s8" };
@@ -1098,6 +1224,11 @@ impl Emitter<'_> {
                 line!("cvt.f64.f32 %wide, {}", f!(1));
                 line!("mov.b64 {}, %wide", pair(get(0)?)?)
             }
+            "F2F" if matches!(s, "F2F.F16.F32" | "F2F.BF16.F32") => {
+                let ty = if s.contains("BF16") { "bf16" } else { "f16" };
+                line!("cvt.rn.{ty}.f32 %ha, {}", f!(1));
+                line!("mov.b32 {}, {{%ha, 0}}", r!(0))
+            }
             "F2FP" if s.ends_with(".PACK_AB") => {
                 let ty = if s.contains("BF16") { "bf16" } else { "f16" };
                 line!("cvt.rn.{ty}.f32 %ha, {}", f!(1));
@@ -1116,7 +1247,9 @@ impl Emitter<'_> {
             }
             "HADD2"
                 if matches!(s, "HADD2" | "HADD2.BF16")
-                    && matches!(get(2)?, "-RZ.H0_H0" | "-RZ") =>
+                    && matches!(get(2)?, "-RZ.H0_H0" | "-RZ")
+                    && get(1)?.starts_with('-')
+                    && !get(1)?.contains('|') =>
             {
                 let src = get(1)?.strip_prefix('-').ok_or("negative half")?;
                 if let Some((base, lane)) = src.split_once('.') {
@@ -1138,6 +1271,12 @@ impl Emitter<'_> {
                     r!(0),
                     if h == "H0_H0" { "%ha" } else { "%hb" }
                 )
+            }
+            "HADD2" | "HMUL2" => {
+                self.packed_halves(get(1)?, get(2)?)?;
+                let op = if root == "HMUL2" { "mul" } else { "add" };
+                let ty = if s.contains("BF16") { "bf16x2" } else { "f16x2" };
+                line!("{op}.{ty} {}, %tmp, %nt", r!(0))
             }
             "PRMT" if matches!(s, "PRMT.F4E" | "PRMT.B4E") => {
                 let (a, selector, b) = (v!(1), v!(2), v!(3));
@@ -1265,16 +1404,30 @@ impl Emitter<'_> {
             "HFMA2" if s.ends_with(".MMA") && get(1)? == "-RZ" && get(2)? == "RZ" => {
                 line!("mov.b32 {}, {}", r!(0), self.raw)
             }
-            "HFMA2" if s == "HFMA2.BF16_V2" => {
-                line!("fma.rn.bf16x2 {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            "HFMA2" if matches!(s, "HFMA2" | "HFMA2.BF16_V2") => {
+                self.pack_half(get(1)?, "%tmp")?;
+                self.pack_half(get(2)?, "%nt")?;
+                self.pack_half(get(3)?, "%carry")?;
+                let ty = if s.contains("BF16") { "bf16x2" } else { "f16x2" };
+                line!("fma.rn.{ty} {}, %tmp, %nt, %carry", r!(0));
             }
             "HFMA2" if s == "HFMA2.MMA" => {
                 // ZLUDA's packed FP16 FMA can lose a subnormal after cancellation.
                 // FP64 retains the half product and the addend through cancellation
                 // and resolves halfway cases before rounding each result to FP16.
+                self.pack_half(get(1)?, "%tmp")?;
+                self.pack_half(get(2)?, "%nt")?;
+                if matches!(get(3)?, "-RZ" | "RZ" | "-URZ" | "URZ") {
+                    line!("mov.b32 %carry, 0");
+                } else {
+                    self.pack_half(get(3)?, "%carry")?;
+                }
+                line!("mov.b32 %ptr, %tmp");
+                line!("mov.b32 %smem, %nt");
                 for lane in ["%ha", "%hb"] {
-                    for (i, wide) in [(1, "%wide"), (2, "%prod"), (3, "%double_b")] {
-                        line!("mov.b32 {{%ha, %hb}}, {}", r!(i));
+                    for (src, wide) in [("%ptr", "%wide"), ("%smem", "%prod"), ("%carry", "%double_b")]
+                    {
+                        line!("mov.b32 {{%ha, %hb}}, {src}");
                         line!("cvt.f64.f16 {wide}, {lane}");
                     }
                     line!("fma.rn.f64 %wide, %wide, %prod, %double_b");
@@ -1287,13 +1440,30 @@ impl Emitter<'_> {
                 }
                 line!("or.b32 {}, %tmp, %nt", r!(0));
             }
-            "IDP" if matches!(s, "IDP.2A.HI.S16.S8" | "IDP.4A.S8.S8") => {
-                let op = if s.contains(".2A.") {
+            "IDP"
+                if matches!(
+                    s,
+                    "IDP.2A.HI.S16.S8"
+                        | "IDP.2A.LO.S16.S8"
+                        | "IDP.2A.HI.U16.U8"
+                        | "IDP.2A.LO.U16.U8"
+                        | "IDP.4A.S8.S8"
+                        | "IDP.4A.U8.U8"
+                ) =>
+            {
+                let op = if s.contains(".2A.HI.") {
                     "dp2a.hi"
+                } else if s.contains(".2A.LO.") {
+                    "dp2a.lo"
                 } else {
                     "dp4a"
                 };
-                line!("{op}.s32.s32 {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+                let ty = if s.contains(".U8") { "u32.u32" } else { "s32.s32" };
+                line!("{op}.{ty} {}, {}, {}, {}", r!(0), r!(1), r!(2), r!(3));
+            }
+            "VABSDIFF" | "VABSDIFF4" => {
+                let ty = if s.contains(".S32") { "s32" } else { "u32" };
+                line!("sad.{ty} {}, {}, {}, {}", r!(0), v!(1), v!(2), v!(3));
             }
             "BMSK" if s == "BMSK" => {
                 line!("shl.b32 %tmp, 0xffffffff, {}", r!(2));
@@ -1308,6 +1478,18 @@ impl Emitter<'_> {
                     "gtu.u32"
                 };
                 line!("set.{cmp}.f16x2 {}, %tmp, %nt", r!(0));
+            }
+            "HSETP2" if x.len() == 5 && get(4)? == "PT" => {
+                self.packed_halves(get(2)?, get(3)?)?;
+                let mut parts = s.split('.');
+                let _ = parts.next();
+                let cmp = parts.next().ok_or("half comparison")?.to_ascii_lowercase();
+                let comb = parts.next().unwrap_or("and").to_ascii_lowercase();
+                line!("setp.{cmp}.f16x2 %cond, %tmp, %nt");
+                line!("{comb}.pred {}, %cond, %yes", pred(get(0)?)?);
+                if get(1)? != "PT" {
+                    return Err("half comparison predicate".into());
+                }
             }
             "FRND" => {
                 let mut rnd = "rni";
@@ -1399,7 +1581,30 @@ impl Emitter<'_> {
                 let ftz = if s.contains(".FTZ") { ".ftz" } else { "" };
                 line!("cvt.{rnd}{ftz}.{sign}.f32 {}, {}", r!(0), f!(1))
             }
-            "TEX" | "TLD" if matches!(s, "TEX.SCR.LL" | "TLD.SCR.LZ") => self.texture(s, x)?,
+            "TEX" | "TLD" | "TLD4"
+                if matches!(
+                    s,
+                    "TEX.SCR.LL"
+                        | "TLD.SCR.LZ"
+                        | "TLD4.SCR.R"
+                        | "TLD4.SCR.G"
+                        | "TLD4.SCR.B"
+                        | "TLD4.SCR.A"
+                ) =>
+            {
+                self.texture(s, x)?
+            }
+            "SULD" if s.starts_with("SULD.") => self.surface(s, x)?,
+            "PMTRIG" => line!("pmevent {}", v!(0)),
+            "MUFU" if matches!(s, "MUFU.EX2.F16" | "MUFU.TANH.F16") => {
+                self.pack_half(get(1)?, "%tmp")?;
+                line!("mov.b32 {{%ha, %hb}}, %tmp");
+                line!("cvt.f32.f16 %tmp, %ha");
+                let op = if s.contains("TANH") { "tanh" } else { "ex2" };
+                line!("{op}.approx.f32 %tmp, %tmp");
+                line!("cvt.rn.f16.f32 %ha, %tmp");
+                line!("mov.b32 {}, {{%ha, 0}}", r!(0))
+            }
             "MUFU" if matches!(s, "MUFU.SIN" | "MUFU.COS") => {
                 // SM80 takes turns. Reduce before multiplying by 2*pi so whole
                 // turns remain exact even when the input has a large exponent.
@@ -1539,13 +1744,27 @@ impl Emitter<'_> {
                     "HMMA.16816.F32" => ("m16n8k16.row.col.f32.f16.f16.f32", get(1)?, get(2)?),
                     _ => ("m16n8k16.row.col.f32.bf16.bf16.f32", get(1)?, get(2)?),
                 };
+                let acc = if matches!(get(3)?, "RZ" | "URZ") {
+                    for i in 0..4 {
+                        line!("mov.b32 %t{i}, 0");
+                    }
+                    "{%t0, %t1, %t2, %t3}".into()
+                } else {
+                    fragment(get(3)?, 4)?
+                };
                 line!(
-                    "mma.sync.aligned.{kind} {}, {}, {}, {}",
+                    "mma.sync.aligned.{kind} {}, {}, {}, {acc}",
                     fragment(get(0)?, 4)?,
                     fragment(a, 4)?,
-                    fragment(b, 2)?,
-                    fragment(get(3)?, 4)?
+                    fragment(b, 2)?
                 );
+            }
+            "MOVM" if s == "MOVM.16.MT88" => {
+                line!(
+                    "movmatrix.sync.aligned.m8n8.trans.b16 {}, {}",
+                    r!(0),
+                    r!(1)
+                )
             }
             "LDSM" if matches!(s, "LDSM.16.M88.2" | "LDSM.16.MT88.4") => {
                 let (count, transpose) = if s == "LDSM.16.M88.2" {
@@ -1678,6 +1897,36 @@ impl Emitter<'_> {
                 let dst = if get(0)? == "RZ" { self.temp() } else { r!(0) };
                 line!("atom.shared.add.u32 {dst}, [%ptr{offset:+}], {}", v!(2));
             }
+            "ATOMS" if s == "ATOMS.ARRIVE.64" => {
+                let (base, offset) = address(get(1)?.trim_matches(['[', ']']))?;
+                self.shared = true;
+                let base = if base.is_empty() {
+                    "0".into()
+                } else {
+                    reg(base)?
+                };
+                line!("add.u32 %ptr, %smem, {base}");
+                line!("mbarrier.arrive.shared.b64 %prod, [%ptr{offset:+}]");
+                if get(0)? != "RZ" {
+                    line!("mov.b64 {}, %prod", pair(get(0)?)?);
+                }
+            }
+            "ATOMS" if s == "ATOMS.CAS" => {
+                let (base, offset) = address(get(1)?.trim_matches(['[', ']']))?;
+                self.shared = true;
+                let base = if base.is_empty() {
+                    "0".into()
+                } else {
+                    reg(base)?
+                };
+                line!("add.u32 %ptr, %smem, {base}");
+                let dst = if get(0)? == "RZ" { self.temp() } else { r!(0) };
+                line!(
+                    "atom.shared.cas.b32 {dst}, [%ptr{offset:+}], {}, {}",
+                    r!(2),
+                    r!(3)
+                );
+            }
             "ATOMG" if s == "ATOMG.E.ADD.64.STRONG.GPU" && get(0)? == "PT" => {
                 let (base, off) = address(get(2)?.trim_matches(['[', ']']))?;
                 self.addr64(base.strip_suffix(".64").ok_or("atomic address width")?)?;
@@ -1702,8 +1951,15 @@ impl Emitter<'_> {
                     s,
                     "ATOMG.E.ADD.STRONG.GPU"
                         | "ATOMG.E.ADD.S32.STRONG.GPU"
+                        | "ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU"
+                        | "ATOMG.E.MIN.STRONG.GPU"
                         | "ATOMG.E.MIN.S32.STRONG.GPU"
+                        | "ATOMG.E.MAX.STRONG.GPU"
                         | "ATOMG.E.MAX.S32.STRONG.GPU"
+                        | "ATOMG.E.AND.STRONG.GPU"
+                        | "ATOMG.E.OR.STRONG.GPU"
+                        | "ATOMG.E.XOR.STRONG.GPU"
+                        | "ATOMG.E.DEC.STRONG.GPU"
                 ) && get(0)? == "PT" =>
             {
                 let (base, offset) = address(get(2)?.trim_matches(['[', ']']))?;
@@ -1715,22 +1971,27 @@ impl Emitter<'_> {
                 };
                 let op = match s {
                     "ATOMG.E.MIN.S32.STRONG.GPU" => "min.s32",
+                    "ATOMG.E.MIN.STRONG.GPU" => "min.u32",
                     "ATOMG.E.MAX.S32.STRONG.GPU" => "max.s32",
+                    "ATOMG.E.MAX.STRONG.GPU" => "max.u32",
+                    "ATOMG.E.AND.STRONG.GPU" => "and.b32",
+                    "ATOMG.E.OR.STRONG.GPU" => "or.b32",
+                    "ATOMG.E.XOR.STRONG.GPU" => "xor.b32",
+                    "ATOMG.E.DEC.STRONG.GPU" => "dec.u32",
+                    "ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU" => "add.f32",
                     _ => "add.u32",
                 };
-                line!("atom.global.{op} {}, [{addr}], {}", r!(1), v!(3))
+                let dst = if get(1)? == "RZ" { self.temp() } else { r!(1) };
+                line!("atom.global.{op} {dst}, [{addr}], {}", v!(3))
             }
             "BAR"
                 if matches!(
                     s,
-                    "BAR.RED.AND.DEFER_BLOCKING" | "BAR.RED.OR.DEFER_BLOCKING"
+                    "BAR.RED.AND.DEFER_BLOCKING"
+                        | "BAR.RED.OR.DEFER_BLOCKING"
+                        | "BAR.RED.POPC.DEFER_BLOCKING"
                 ) && x.len() == 2 =>
             {
-                let kind = if s.starts_with("BAR.RED.AND.") {
-                    "and"
-                } else {
-                    "or"
-                };
                 let src = get(1)?;
                 let q = reg(src.trim_start_matches('!'))?;
                 let input = if src.starts_with('!') {
@@ -1739,7 +2000,19 @@ impl Emitter<'_> {
                 } else {
                     &q
                 };
-                line!("bar.red.{kind}.pred %bar_result, {}, {input}", v!(0))
+                if s.starts_with("BAR.RED.POPC.") {
+                    line!("bar.red.popc.u32 %bar_count, {}, {input}", v!(0))
+                } else {
+                    let kind = if s.starts_with("BAR.RED.AND.") {
+                        "and"
+                    } else {
+                        "or"
+                    };
+                    line!("bar.red.{kind}.pred %bar_result, {}, {input}", v!(0))
+                }
+            }
+            "B2R" if s == "B2R.RESULT" && x.len() == 1 => {
+                line!("mov.b32 {}, %bar_count", r!(0))
             }
             "B2R" if s == "B2R.RESULT" && matches!(x, ["RZ", _]) => {
                 line!("mov.pred {}, %bar_result", r!(1))
@@ -1889,6 +2162,7 @@ pub fn lower_with_callees(
     let mut e = Emitter {
         banks,
         textures: Default::default(),
+        surfaces: Default::default(),
         used_symbols: Default::default(),
         args: params(info)?,
         bank,
@@ -2147,21 +2421,37 @@ pub fn lower_with_callees(
                     && producer.is_some_and(|(_, t, _)| {
                         t.starts_with("BAR.RED.AND.DEFER_BLOCKING ")
                             || t.starts_with("BAR.RED.OR.DEFER_BLOCKING ")
+                            || t.starts_with("BAR.RED.POPC.DEFER_BLOCKING ")
                     }),
                 "unpaired barrier reduction result",
             )?;
         }
         // With an immediate commit and wait-all, no code can observe the
         // outstanding copy. Read only the valid prefix, then store the zero tail.
-        if matches!(op, "LDGSTS.E.128.ZFILL" | "LDGSTS.E.128")
-            && guard.is_empty()
-            && ins
-                .get(idx + 1)
+        let copy_wait = {
+            let mut n = 1;
+            while ins
+                .get(idx + n)
                 .is_some_and(|(p, t, _)| !labels.contains(p) && t == "LDGDEPBAR")
-            && ins
-                .get(idx + 2)
-                .is_some_and(|(p, t, _)| !labels.contains(p) && t == "DEPBAR.LE SB0, 0x0")
-        {
+            {
+                n += 1;
+            }
+            n > 1
+                && ins.get(idx + n).is_some_and(|(p, t, _)| {
+                    !labels.contains(p) && t == "DEPBAR.LE SB0, 0x0"
+                })
+        };
+        if matches!(op, "LDGSTS.E.128.ZFILL" | "LDGSTS.E.128") && guard.is_empty() && copy_wait {
+            let wait = {
+                let mut n = 1;
+                while ins
+                    .get(idx + n)
+                    .is_some_and(|(p, t, _)| !labels.contains(p) && t == "LDGDEPBAR")
+                {
+                    n += 1;
+                }
+                n + 1
+            };
             let (dst, src, disabled) = match x.as_slice() {
                 [dst, src] => (*dst, *src, false),
                 [dst, src, "!PT"] if op == "LDGSTS.E.128" => (*dst, *src, true),
@@ -2196,7 +2486,7 @@ pub fn lower_with_callees(
                 let value = if byte < valid { "%tmp" } else { "0" };
                 e.line(format!("st.shared.u8 [%ptr+{}], {value}", disp + byte));
             }
-            skip_to = idx + 3;
+            skip_to = idx + wait;
             continue;
         }
         // These ptxas waits immediately follow a synchronous uniform-register
@@ -2297,8 +2587,12 @@ pub fn lower_with_callees(
     for tex in &e.textures {
         writeln!(globals, ".global .texref {tex};").unwrap();
     }
+    for surf in &e.surfaces {
+        writeln!(globals, ".global .surfref {surf};").unwrap();
+    }
+    let version = if e.body.contains("movmatrix.") { "7.8" } else { "7.1" };
     let mut out = format!(
-        ".version 7.1\n.target sm_80\n.address_size 64\n{globals}{dynamic}.visible .entry {name}({args})\n{{\n"
+        ".version {version}\n.target sm_80\n.address_size 64\n{globals}{dynamic}.visible .entry {name}({args})\n{{\n"
     );
     for (ty, names) in [
         ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase"),
@@ -2315,6 +2609,9 @@ pub fn lower_with_callees(
     }
     if e.body.contains("%bar_result") {
         out.push_str(".reg .pred %bar_result;\n");
+    }
+    if e.body.contains("%bar_count") {
+        out.push_str(".reg .b32 %bar_count;\n");
     }
     if e.body.contains("%tmp_p") {
         out.push_str(".reg .pred %tmp_p;\n");
@@ -2440,6 +2737,12 @@ mod tests {
             assert!(ptx.rfind("st.shared.u8").unwrap() < ptx.find("ld.shared.u32").unwrap());
             assert!(sequence(&[op, "LDGDEPBAR", "DEPBAR.LE SB0, 0x1"], &[]).is_err());
             assert!(sequence(&["BRA 0x20", op, "LDGDEPBAR", "DEPBAR.LE SB0, 0x0"], &[]).is_err());
+            let twice = sequence(
+                &[op, "LDGDEPBAR", "LDGDEPBAR", "DEPBAR.LE SB0, 0x0", "LDS R3, [RZ]"],
+                &[],
+            )
+            .unwrap();
+            assert_eq!(twice.matches("ld.global.u8").count(), n);
         }
     }
 
@@ -2580,9 +2883,20 @@ mod tests {
             ),
             (
                 "HFMA2.BF16_V2 R7, R0, R7, R6",
-                "fma.rn.bf16x2 %r7, %r0, %r7, %r6",
+                "fma.rn.bf16x2 %r7, %tmp, %nt, %carry",
             ),
             ("HSET2.BF.GT.AND R7, R0, R7, PT", "set.gt.f16x2.f16x2"),
+            ("HADD2 R7, R0, R5", "add.f16x2 %r7, %tmp, %nt"),
+            ("HMUL2 R7, R0, R5", "mul.f16x2 %r7, %tmp, %nt"),
+            ("F2F.F16.F32 R7, R2", "cvt.rn.f16.f32 %ha, %r2"),
+            ("IDP.4A.U8.U8 R9, R0, R9, R4", "dp4a.u32.u32 %r9, %r0, %r9, %r4"),
+            ("VABSDIFF.U32 R9, R0, R9, R4", "sad.u32 %r9, %r0, %r9, %r4"),
+            ("S2R R5, SR_EQMASK", "mov.u32 %r5, %lanemask_eq"),
+            ("CS2R R4, SR_CLOCKLO", "mov.u64 %wide, %clock64"),
+            ("ATOMG.E.MAX.STRONG.GPU PT, R7, [R2.64], R5", "atom.global.max.u32"),
+            ("BAR.RED.POPC.DEFER_BLOCKING 0x0, P0", "bar.red.popc.u32"),
+            ("MATCH.ALL PT, R7, R2", "match.all.sync.b32"),
+            ("MOVM.16.MT88 R7, R4", "movmatrix.sync.aligned.m8n8.trans.b16"),
             ("REDUX UR8, R0", "and.b32 %carry, %carry, %ptr"),
             ("BMSK R7, R0, R7", "shl.b32 %tmp, 0xffffffff, %r7"),
         ] {

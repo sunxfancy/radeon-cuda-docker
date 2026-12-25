@@ -35,6 +35,8 @@ SASS 分类参照 [CUDA Binary Utilities 中的 Ampere 指令表](https://docs.n
 | 寻址 | [global](tests/golden/global.gold)、[shared](tests/golden/shared.gold)、[parameters](tests/golden/parameters.gold) | 有符号偏移、向量宽度、参数对齐、窄加载和最后一个参数字节 |
 | Warp 与错误 | [warp](tests/golden/warp.gold)、[invalid](tests/golden/invalid.gold) | Shuffle 方向、ballot 与投票、寄存器溢出、缺失的存储和参数边界 |
 
+列表路径还会恢复 ptxas 为标量与打包半精度运算、无符号 `dp4a`/`dp2a`、更多全局与共享原子操作、补充特殊寄存器、`tld4`、表面加载、`match.all`、`movmatrix`，以及 `mbarrier` 所用的共享 arrive 生成的 SM80 形式。往返成功表示恢复出的 PTX 能再次汇编到 SM80，本身并不等于数值等价。
+
 CPU 测试 `all_lop3_truth_tables` 解释执行所生成的布尔 PTX 子集，用两组 32 位输入检查全部 256 个查找表。它以三个输入位作为 LUT 的索引，独立计算预期的位。更新 gold 文件不会改变这项测试。
 
 如果 PATH 中有 NVIDIA ptxas，可以选择汇编每个成功的用例，包括其内核声明。这项检查不需要 GPU，也不会更新任何测试夹具。它检查的是 PTX 能否被接受，而不是数值等价性。

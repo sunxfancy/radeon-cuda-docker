@@ -71,6 +71,8 @@ or immediate operands whose value comes from the machine code.
 | Addressing | [global](tests/golden/global.gold), [shared](tests/golden/shared.gold), [parameters](tests/golden/parameters.gold) | Signed offsets, vector widths, argument alignment, narrow loads and the last argument byte |
 | Warp and errors | [warp](tests/golden/warp.gold), [invalid](tests/golden/invalid.gold) | Shuffle direction, ballot and votes, register overflow, missing storage and argument bounds |
 
+The listing path also recovers the SM80 forms that ptxas emits for scalar and packed half arithmetic, unsigned `dp4a`/`dp2a`, extra global and shared atomics, additional special registers, `tld4`, surface loads, `match.all`, `movmatrix`, and the shared arrive used by `mbarrier`. A successful round trip means the recovered PTX reassembles for SM80. It does not by itself prove numerical equivalence.
+
 The CPU test `all_lop3_truth_tables` interprets the emitted Boolean PTX
 subset and checks all 256 lookup tables with two sets of 32-bit inputs.
 It computes the expected bit independently using the three input bits

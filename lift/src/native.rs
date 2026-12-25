@@ -574,9 +574,16 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     }
     let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
     let smem = section(".nv.shared").map(|s| s.size());
-    let banks = if text.contains("c[0x3]") || text.contains("c[0x4]") || text.contains(".SCR.") {
+    let banks = if text.contains("c[0x3]")
+        || text.contains("c[0x4]")
+        || text.contains(".SCR.")
+        || text.contains("SULD.")
+        || text.contains("SUST.")
+    {
         Some(banks::read(&elf, name)?)
-    } else { None };
+    } else {
+        None
+    };
     let text_section = section(".text").ok_or("missing .text")?;
     let mut callees = Vec::new();
     if text.contains("CALL.REL.NOINC R") {
