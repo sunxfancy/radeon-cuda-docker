@@ -1,6 +1,11 @@
 name: Release
 on:
   workflow_dispatch:
+    inputs:
+      keep_packages:
+        description: 'Upload packages for manual review (2 days)'
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -33,10 +38,16 @@ jobs:
           bash -n dist/install-radeon-cuda.sh
           pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw dist/install-radeon-cuda.ps1))'
           (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v7
+      - name: Stage packages for tag publishing or manual review
+        if: >-
+          (github.event_name == 'push' && github.ref_type == 'tag') ||
+          (github.event_name == 'workflow_dispatch' && inputs.keep_packages)
+        uses: actions/upload-artifact@v7
         with:
           name: packages
           path: dist/publish/
+          retention-days: 2
+          compression-level: 0
           if-no-files-found: error
 
   publish:

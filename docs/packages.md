@@ -109,7 +109,9 @@ PowerShell 7 build command after setup
 ./tools/build.ps1 -Arch x86_64 -Package -Test
 ```
 
-Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects the standard x86_64 ZIP. The GitHub workflow runs manually or on a `v*` tag and uploads review artifacts. Only a pushed vX.Y.Z tag matching runtime/Cargo.toml publishes a release after verification.
+Packages are written to `dist/`. SHA256SUMS covers the last invocation only. The verifier expects the standard x86_64 ZIP.
+
+Manual runs of the Release workflow build and verify packages by default. Select `keep_packages` to download them for review. Pushing a `v*` tag automatically uploads verified packages. Only a pushed `vX.Y.Z` tag matching `runtime/Cargo.toml` publishes a GitHub Release. Actions retains both review and staging artifacts for 2 days. This limit does not apply to Release assets.
 
 | Bash option | PowerShell | Effect |
 | --- | --- | --- |
