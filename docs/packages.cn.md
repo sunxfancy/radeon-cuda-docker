@@ -96,7 +96,9 @@ python3 tools/verify_packages.py
 ./tools/build.ps1 -Arch x86_64 -Package -Test
 ```
 
-安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本校验标准 x86_64 ZIP。GitHub 工作流可手动触发，也会在推送 `v*` 标签时运行。手动运行仅上传审核产物。推送与 runtime/Cargo.toml 版本匹配的 vX.Y.Z 标签会在测试与校验通过后发布 GitHub Release。
+安装包保存在 `dist/`，SHA256SUMS 只覆盖最近一次打包。验证脚本校验标准 x86_64 ZIP。
+
+手动运行 Release 工作流时，默认只构建和验证安装包。需要下载审核时，勾选 `keep_packages`。推送 `v*` 标签时，工作流会自动上传验证通过的安装包。只有推送与 `runtime/Cargo.toml` 版本匹配的 `vX.Y.Z` 标签才会发布 GitHub Release。手动审核和发布中转使用的 Actions 产物均保留 2 天，正式 Release 附件不受影响。
 
 | Bash 参数 | PowerShell 参数 | 用途 |
 | --- | --- | --- |
