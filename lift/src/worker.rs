@@ -158,6 +158,90 @@ fn entries(ptx: &str) -> Names {
         .map(|c| c[1].to_owned())
         .collect()
 }
+// The WSL backend can return a whole-wave ballot for a partial member mask.
+// Preserve the mask until the AND even when d aliases membermask.
+fn mask_ballots(ptx: &str) -> std::borrow::Cow<'_, str> {
+    if !ptx.contains("vote.sync.ballot.b32") {
+        return ptx.into();
+    }
+    let ballot = Regex::new(
+        r"(?m)^[ \t]*(?P<guard>@!?%[\w$]+[ \t]+)?vote\.sync\.ballot\.b32[ \t]+(?P<d>%[\w$]+)\s*,\s*(?P<p>!?%[\w$]+)\s*,\s*(?P<m>%[\w$]+|-?\d+|0[xX][a-fA-F0-9]+)\s*;",
+    ).unwrap();
+    ballot.replace_all(ptx, |c: &regex::Captures| {
+        let (d, p, m) = (&c["d"], &c["p"], &c["m"]);
+        if matches!(m, "-1" | "4294967295" | "0xffffffff" | "0xFFFFFFFF") {
+            return c[0].to_owned();
+        }
+        let guard = c.name("guard").map_or("", |g| g.as_str());
+        if d == m {
+            let mut tmp = "%rcd_ballot".to_owned();
+            while tmp == d || p.trim_start_matches('!') == tmp || guard.contains(&tmp) {
+                tmp.push('_');
+            }
+            format!("{{\n.reg .b32 {tmp};\n{guard}vote.sync.ballot.b32 {tmp}, {p}, {m};\n{guard}and.b32 {d}, {tmp}, {m};\n}}")
+        } else {
+            format!("{}\n{guard}and.b32 {d}, {d}, {m};", &c[0])
+        }
+    })
+}
+
+fn prepare_ptx(ptx: &str) -> String {
+    let mut code = half_eq(ptx);
+    // ZLUDA rejects an entire CUB module for this advisory cache hint.
+    // Do not touch prefetchu, cp.async, or loads with cache qualifiers.
+    if code.contains("prefetch.global.L2") {
+        code = Regex::new(r"(?m)^[ \t]*prefetch\.global\.L2[ \t]+\[%[\w$]+\][ \t]*;")
+            .unwrap()
+            .replace_all(&code, "")
+            .into_owned();
+    }
+    if code.contains("fence.sc.sys") {
+        // PTX defines membar.sys as the legacy spelling of fence.sc.sys.
+        code = Regex::new(r"(?m)^([ \t]*(?:@!?%[\w$]+[ \t]+)?)fence\.sc\.sys[ \t]*;")
+            .unwrap()
+            .replace_all(&code, "${1}membar.sys;")
+            .into_owned();
+    }
+    if code.contains("bar.red.popc.u32") && !code.contains("__rcd_popc") {
+        // Only unpredicated, full CTA reductions. A counted barrier may have
+        // independent participants and must not be widened to the whole CTA.
+        let popc = Regex::new(
+            r"(?m)^[ \t]*bar\.red\.popc\.u32[ \t]+(%[\w$]+)\s*,\s*0\s*,\s*(!?%[\w$]+)\s*;",
+        )
+        .unwrap();
+        let mut index = 0;
+        code = popc
+            .replace_all(&code, |c: &regex::Captures| {
+                index += 1;
+                let (dst, pred) = (&c[1], &c[2]);
+                format!(
+                    "{{
+.shared .align 4 .u32 __rcd_popc{index};
+.reg .b32 %__rcd_popc_x, %__rcd_popc_y;
+.reg .pred %__rcd_popc_first;
+mov.u32 %__rcd_popc_x, %tid.x;
+mov.u32 %__rcd_popc_y, %tid.y;
+or.b32 %__rcd_popc_x, %__rcd_popc_x, %__rcd_popc_y;
+mov.u32 %__rcd_popc_y, %tid.z;
+or.b32 %__rcd_popc_x, %__rcd_popc_x, %__rcd_popc_y;
+setp.eq.u32 %__rcd_popc_first, %__rcd_popc_x, 0;
+@%__rcd_popc_first st.shared.u32 [__rcd_popc{index}], 0;
+bar.sync 0;
+@{pred} atom.shared.add.u32 %__rcd_popc_x, [__rcd_popc{index}], 1;
+bar.sync 0;
+ld.shared.u32 {dst}, [__rcd_popc{index}];
+bar.sync 0;
+}}"
+                )
+            })
+            .into_owned();
+    }
+    match mask_ballots(&code) {
+        std::borrow::Cow::Borrowed(_) => code,
+        std::borrow::Cow::Owned(result) => result,
+    }
+}
+
 fn half_eq(ptx: &str) -> String {
     if ptx.contains("%rcd_") {
         return ptx.to_owned();
@@ -284,10 +368,10 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
                 eprintln!("[rcd] Fatbin -> PTX sm_{}", r.sm);
                 if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
                     if let Some(name) = kernel {
-                        return Ok(half_eq(&scoped_ptx(&ptx, name)?));
+                        return Ok(prepare_ptx(&scoped_ptx(&ptx, name)?));
                     }
                 }
-                return Ok(half_eq(&ptx));
+                return Ok(prepare_ptx(&ptx));
             }
             if !names.is_subset(&required) {
                 return Err("Disjoint PTX and CUBIN modules".into());
@@ -445,9 +529,9 @@ fn run() -> Result<()> {
         &[
             &version,
             if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
-                b"scope2"
+                b"scope4"
             } else {
-                b"base1"
+                b"base3"
             },
             key.unwrap_or("").as_bytes(),
             spec.as_bytes(),
@@ -474,6 +558,38 @@ pub fn cli() -> std::result::Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn omit_cub_l2_hint_only() {
+        let rest = "add.s64 %rd160, %rd160, 16384;\nld.global.u32 %r1, [%rd160];\nprefetchu.L1 [%rd160];";
+        let input = format!("loop:\n  prefetch.global.L2 [%rd160];\n{rest}");
+        assert_eq!(prepare_ptx(&input), format!("loop:\n\n{rest}"));
+    }
+
+    #[test]
+    fn ballot_respects_groups_predicates_and_aliases() {
+        let full = "vote.sync.ballot.b32 %r1, %p1, -1;";
+        assert_eq!(prepare_ptx(full), full);
+        let masked = prepare_ptx("@!%p0 vote.sync.ballot.b32 %r1, !%p1, %r2;");
+        assert!(masked.contains("@!%p0 and.b32 %r1, %r1, %r2;"));
+        let alias = prepare_ptx("vote.sync.ballot.b32 %r1,%p0,%r1;");
+        assert!(alias.contains("vote.sync.ballot.b32 %rcd_ballot, %p0, %r1;"));
+        assert!(alias.contains("and.b32 %r1, %rcd_ballot, %r1;"));
+    }
+
+    #[test]
+    fn full_block_count_only_and_preserve_system_scope() {
+        let ptx = prepare_ptx(
+            "bar.red.popc.u32 %r1, 0, %p1;\nbar.red.popc.u32 %r2, 0, !%p2;\n@%p0 fence.sc.sys;",
+        );
+        assert_eq!(ptx.matches("bar.sync 0;").count(), 6);
+        assert!(ptx.contains("@!%p2 atom.shared.add.u32"));
+        assert!(ptx.contains("ld.shared.u32 %r2, [__rcd_popc2];"));
+        assert!(ptx.contains("@%p0 membar.sys;"));
+        let partial =
+            "bar.red.popc.u32 %r1, 0, 32, %p1;\n@%p2 bar.red.popc.u32 %r1, 0, %p1;\nfence.sc.cta;";
+        assert_eq!(prepare_ptx(partial), partial);
+    }
+
     #[test]
     fn malformed_images() {
         let mut rec = [0u8; 65];

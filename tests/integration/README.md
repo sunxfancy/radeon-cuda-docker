@@ -2,6 +2,79 @@
 
 [中文](README.cn.md)
 
+### CuPy 13.6 on WSL2
+
+Use the staged hook tools and WSL/math volumes described below, including
+a rebuilt worker. From the repository root, install the Linux wheels into
+a private directory using PowerShell and the local test image.
+
+```powershell
+New-Item -ItemType Directory -Force .local/suite | Out-Null
+docker run --rm -v "${PWD}/.local/suite:/out" --entrypoint python pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime -m pip install --target /out/lib --no-deps cupy-cuda12x==13.6.0 fastrlock==0.8.4
+```
+
+In WSL, use the CUDA 12.8 headers and Clang required by the hook build.
+Staging downloads about 768 MB of verified AMD packages if absent.
+
+```bash
+bash tests/integration/cupy/stage-solver.sh
+cmake -S hook -B .local/drv -DRCD_CUDA_INCLUDE="$PWD/.local/cuda128" \
+  -DRCD_CUPY_SOLVER_EXTENSION="$(realpath .local/suite/lib/cupy_backends/cuda/libs/cusolver*.so)"
+cmake --build .local/drv --target sm90 registration cupy_solver
+```
+
+Back in PowerShell, adjust staging paths as needed.
+
+```powershell
+./tests/integration/cupy/run.ps1 -HookDir .local/suite/testhook -BuildLib .local/drv/lib -Packages .local/suite/lib -SolverLib .local/suite/solver/opt/rocm-7.2.1/lib
+```
+
+The offline probe uses experimental SM90 reporting, in-process rocFFT
+compilation and a wheel-specific cuSOLVER adapter. The adapter supports
+real FP32/FP64 dense gesvd on the default stream only. Other imported
+solver methods return NOT_SUPPORTED. Keep this library isolated from
+other applications. Rebuild it when the wheel changes.
+
+### RAPIDS cuDF 24.12 on WSL2
+
+Stage the rebuilt Linux worker in `HookDir/bin` alongside the CUDA tools,
+the new registration hook and the experimental SM90 driver pair
+(`libcuda.so` and `libcuda.so.1`). With the WSL runtime and math volumes
+installed and `rapidsai/base:24.12-cuda12.5-py3.12` available locally, run
+
+```powershell
+./tests/integration/rapids/run.ps1 -HookDir .local/suite/testhook -Registration .local/hbuild/lib/register.so -Sm90Dir .local/suite/sm90
+```
+
+Adjust these local staging paths. The isolated test uses per-kernel PTX,
+checks inner joins as multisets, and verifies arithmetic, sum, sort, boolean
+selection and grouped sums against CPU values. The NVIDIA binding avoids
+Numba's one-argument ctypes call to the two-argument context API. This image
+may warn that the optional Numba codegen version probe failed. The test
+does not exercise Numba JIT. Do not infer support for other joins or types.
+
+### vLLM FP16 SiLU on WSL2
+
+With the local `vllm/vllm-openai:v0.6.6` image, installed WSL and math
+volumes, and a staged Linux hook directory containing the rebuilt
+`bin/rcd-het`, CUDA tools, version file and driver shim, run
+
+```powershell
+./tests/integration/pytorch/vllm_silu.ps1 -HookDir .local/suite/testhook -Registration .local/hbuild/lib/register.so
+```
+
+Use your own staging paths. Registration defaults to `register.so` in the
+hook directory. The offline probe uses per-kernel loading and checks three
+output shapes against CPU FP32 with atol 0.001 and rtol 0.002.
+`RCD_STRICT_ERRORS=1` asks the registration hook to log failed launches
+and report the latest pending failure once at the next successful
+intercepted device synchronization on the same thread. An intercepted
+`cudaGetLastError` clears it. Direct library calls can bypass the hook.
+The probe also compares a 32 × 896 FP16 embedding lookup exactly against
+CPU indexing, including repeated IDs and both boundary rows. It exercises
+the SM80 assertion call translation with valid indices. It does not test
+out-of-range execution or full model generation.
+
 Run these commands from the repository root in PowerShell 7. Listing cases
 does not require Docker or a GPU.
 
@@ -41,3 +114,38 @@ for suite options and [benchmarks](../../docs/benchmarks.md) for measurements.
 Keep offline Python tests in [../unit/](../unit/test_lift.py). Run them with
 `python -m unittest discover -v`. Rust and golden tests live in
 [lift](../../lift/README.md).
+
+### vLLM 0.6.6 single-sequence Qwen compatibility probe
+
+```powershell
+./tests/integration/pytorch/vllm_qwen.ps1 -ModelDir .local/llm -HookDir .local/suite/testhook -DriverDir .local/drv/lib
+```
+
+Use the local image and runtime volumes above. The driver directory must contain
+register.so, libcuda.so.1 and libcublas.so.12. The probe uses vLLM's FP16
+FlashAttention prefill, paged cache writes, fused RMSNorm and CUB sorting.
+The decoder calls vLLM's split-KV kernel directly. For two SM80 instruction
+images in this wheel, the translator holds the query fragments in registers
+before reusing the query tile for values. This reduces dynamic shared memory
+from 72 to 64 KiB per block. Rebuild the translator, driver and registration
+hook together. Other kernel images retain their original memory requests.
+The probe checks the split-KV launch log and compares five greedy tokens
+with a Transformers CPU FP32 reference for one Qwen2.5-0.5B-Instruct request.
+It does not validate concurrent serving.
+
+Use matching staged binaries for the offline attention checks.
+
+```powershell
+./tests/integration/pytorch/vllm_silu.ps1 -Flash -HookDir .local/suite/testhook -DriverDir .local/drv/lib -Registration .local/drv/lib/register.so
+```
+
+This checks causal FP16 GQA at lengths 9, 32 and 129 and paged split-KV
+decoding at nine lengths from 10 to 303, including 255, 256 and 257.
+The gather adapter runs separately as a control. There is no fallback.
+CPU FP32 reference tolerances are atol 0.003 and rtol 0.005.
+
+The vllm_silu.ps1 probe also checks FP16 fused residual addition and RMSNorm
+at widths 128, 256, 896 and 1024. Residuals must match exactly. Normalized
+outputs use atol 0.001 and rtol 0.002.
+Stable FP32 sorting uses duplicate keys at lengths 4097, 8192 and 151936.
+Both sorted values and original indices must match the CPU exactly.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 struct specialization {
-    unsigned char count, single_block;
+    unsigned char count, single_block:1, compact_kv:1;
     unsigned char offsets[48];
     unsigned char values[16];
 };

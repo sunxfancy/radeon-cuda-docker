@@ -79,6 +79,23 @@ if(RCD_BUILD_DRIVER)
 endif()
 
 hook(registration register.so src/driver/register.c)
+set(RCD_CUPY_SOLVER_EXTENSION "" CACHE FILEPATH "CuPy CUDA 12 cusolver extension for the optional real SVD adapter")
+if(RCD_CUPY_SOLVER_EXTENSION)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  provider(hipsolver)
+  set_target_properties(link_hipsolver PROPERTIES SOVERSION 1)
+  set(stubs "${CMAKE_CURRENT_BINARY_DIR}/solver_stubs.c")
+  add_custom_command(OUTPUT "${stubs}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/solver_stubs.py"
+            "${RCD_CUPY_SOLVER_EXTENSION}" "${stubs}"
+    DEPENDS tools/solver_stubs.py "${RCD_CUPY_SOLVER_EXTENSION}" VERBATIM)
+  hook(cupy_solver libcusolver.so.11 EXCLUDE_FROM_ALL src/solver/solver.c "${stubs}")
+  set_target_properties(cupy_solver PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/cupy"
+    LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/solver/exports.map")
+  target_link_options(cupy_solver PRIVATE -Wl,-soname,libcusolver.so.11,--no-as-needed
+    "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/solver/exports.map")
+  target_link_libraries(cupy_solver PRIVATE link_hipsolver)
+endif()
 hook(blas libcublas.so.12 src/blas/blas.c)
 target_link_options(blas PRIVATE -Wl,-soname,libcublas.so.12,--no-as-needed)
 target_link_libraries(blas PRIVATE link_cublas)
@@ -102,6 +119,11 @@ option(RCD_TESTS "Build CPU-only ABI and lifecycle tests" OFF)
 if(RCD_TESTS)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_library(fake_runtime SHARED tests/fake_runtime.c)
+  set_target_properties(fake_runtime PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
+  add_test(NAME registration_errors COMMAND "${CMAKE_COMMAND}" -E env
+    "LD_PRELOAD=$<TARGET_FILE:registration>:$<TARGET_FILE:fake_runtime>"
+    "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_launch_errors.py")
   add_library(fake_mi SHARED tests/fake_mi.c)
   hook(mi_test mi-test.so src/dnn/dnn.c)
   target_link_libraries(mi_test PRIVATE fake_mi)
