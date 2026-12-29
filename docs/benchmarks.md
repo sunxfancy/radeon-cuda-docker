@@ -1,6 +1,6 @@
 # Hardware validation
 
-[Failed experiments and design decisions](lessons.md) · [Setup](setup.md) · [Probe details](reference.md) · [Qwen methodology](../tests/integration/pytorch/QBENCH.md) · [中文](benchmarks.cn.md)
+[CUDA vs. native ROCm](rocm-performance.md) · [Failed experiments and design decisions](lessons.md) · [Setup](setup.md) · [Probe details](reference.md) · [Qwen methodology](../tests/integration/pytorch/QBENCH.md) · [中文](benchmarks.cn.md)
 
 These are local observations on a Radeon AI PRO R9700 with ZLUDA ddfd719e, ROCm 7.2.1 and Linux containers under WSL2. The workloads use different execution paths. Treat the results as reproduction targets on this machine. They do not predict general model accuracy or performance on another GPU.
 

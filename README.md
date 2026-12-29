@@ -4,7 +4,7 @@
 
 On a Radeon AI PRO R9700, we've run language model generation and training, generated images with Stable Diffusion, and classified images across several AI frameworks.
 
-[中文](README.cn.md) · [Install](docs/packages.md) · [Quick start](#quick-start) · [Contribute](#contribute)
+[中文](README.cn.md) · [Install](docs/packages.md) · [Quick start](#quick-start) · [CUDA vs. native ROCm](docs/rocm-performance.md) · [Contribute](#contribute)
 
 ```bash
 docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; print(torch.cuda.get_device_name(0))"
