@@ -4,7 +4,7 @@
 
 我们在 Radeon AI PRO R9700 上跑通了大语言模型生成与训练、Stable Diffusion 文生图，以及多个框架的图像分类模型。
 
-[English](README.md) · [下载安装](docs/packages.cn.md) · [快速开始](#快速开始) · [参与开发](#参与开发)
+[English](README.md) · [下载安装](docs/packages.cn.md) · [快速开始](#快速开始) · [CUDA 与原生 ROCm 性能对照](docs/rocm-performance.cn.md) · [参与开发](#参与开发)
 
 ```bash
 docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; print(torch.cuda.get_device_name(0))"

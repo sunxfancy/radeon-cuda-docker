@@ -1,6 +1,6 @@
 # 硬件验证
 
-[失败实验与设计取舍](lessons.cn.md) · [安装指南](setup.cn.md) · [测试程序详情](reference.cn.md) · [Qwen 测试方法](../tests/integration/pytorch/QBENCH.md) · [English](benchmarks.md)
+[CUDA 与原生 ROCm 性能对照](rocm-performance.cn.md) · [失败实验与设计取舍](lessons.cn.md) · [安装指南](setup.cn.md) · [测试程序详情](reference.cn.md) · [Qwen 测试方法](../tests/integration/pytorch/QBENCH.md) · [English](benchmarks.md)
 
 以下是在 Radeon AI PRO R9700 上的本地观测结果，环境为 ZLUDA ddfd719e、ROCm 7.2.1，以及运行在 WSL2 下的 Linux 容器。各工作负载使用的执行路径不同。请将这些结果视为本机的复现目标，它们不能预测模型的一般准确率，也不能预测其他 GPU 上的性能。
 
