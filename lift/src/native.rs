@@ -603,6 +603,24 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     }
     callees.sort_unstable();
     callees.dedup();
+    let mut assertions = Vec::new();
+    if text.contains("CALL.ABS.NOINC 0x0") && section(".rel.text").is_some() {
+        let rel = data(".rel.text")?;
+        if rel.len() % 16 != 0 {
+            return Err("malformed CUDA relocations".into());
+        }
+        for record in rel.chunks_exact(16) {
+            if u32::from_le_bytes(record[8..12].try_into().unwrap()) != 58 {
+                continue;
+            }
+            let index = u32::from_le_bytes(record[12..].try_into().unwrap());
+            let symbol = elf.symbol_by_index(object::SymbolIndex(index as usize))
+                .map_err(|e| e.to_string())?;
+            if symbol.name().ok() == Some("__assertfail") {
+                assertions.push(u64::from_le_bytes(record[..8].try_into().unwrap()));
+            }
+        }
+    }
     listing::lower_with_callees(
         name,
         text,
@@ -612,6 +630,7 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
         smem,
         banks.as_ref(),
         &callees,
+        &assertions,
     )
 }
 

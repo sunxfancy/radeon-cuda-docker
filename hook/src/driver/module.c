@@ -132,7 +132,9 @@ out:
 }
 
 #define START(input,file) if(getenv("RCD_TRACE_LOAD"))fprintf(stderr,"[rcd] load %s\n",__func__); char *ptx=NULL; int r=rcd_convert(input,file,&ptx,NULL,NULL); if(r<0)return BAD_IMAGE
-#define FINISH(expr) do{int status=(expr);free(ptx);return status;}while(0)
+#define FINISH(expr) do{int status=(expr);free(ptx); \
+    if(getenv("RCD_TRACE_LOAD"))fprintf(stderr,"[rcd] %s returned %d\n",__func__,status); \
+    return status;}while(0)
 int rcdLoadKernel(void **m,const void *data,const char *kernel,void **args,struct specialization *spec){
     char *ptx=NULL;
     int rc=rcd_convert(data,0,&ptx,kernel,spec);
@@ -148,6 +150,8 @@ int rcdLoadKernel(void **m,const void *data,const char *kernel,void **args,struc
     }
     if(rc!=1)return BAD_IMAGE;
     spec->single_block=strstr(ptx,"// RCD_SINGLE_BLOCK")!=NULL;
+    spec->compact_kv=strstr(ptx,"// RCD_SPLITKV_64K\n")!=NULL &&
+        !strncmp(kernel,"_Z24flash_fwd_splitkv_kernel",sizeof("_Z24flash_fwd_splitkv_kernel")-1);
     FINISH(REAL(cuModuleLoadData)(m,ptx));
 }
 int cuModuleLoad(void **m,const char *name){
@@ -232,6 +236,7 @@ static void redirect(const char *name,void **p) {
 #ifndef RCD_DEFERRED_TEST
 int cuModuleGetFunction(void **fn,void *mod,const char *name){
     int rc=REAL(cuModuleGetFunction)(fn,mod,name);
+    if(getenv("RCD_TRACE_LOAD"))fprintf(stderr,"[rcd] lookup %d %.180s\n",rc,name?name:"?");
     if(!rc && fn)rcd_remember_function(*fn);
     return rc;
 }

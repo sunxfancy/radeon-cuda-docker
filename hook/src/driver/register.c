@@ -133,15 +133,41 @@ void __cudaUnregisterFatBinary(void **cookie){
     NEXT(__cudaUnregisterFatBinary)(cookie);
 }
 
-static _Thread_local int last;
+static _Thread_local int last, pending_launch;
 int cudaGetLastError(void){
     int e=NEXT(cudaGetLastError)();
-    if(last){e=last;last=0;}
+    if(last){e=last;last=0;pending_launch=0;}
     return e;
 }
 int cudaPeekAtLastError(void){return last?last:NEXT(cudaPeekAtLastError)();}
 
-static int function_for(const void *host,void **args,void **result,const dim3 *grid){
+// Some callers ignore a failed launch and read an untouched output after
+// synchronization. Only replay unconsumed launch errors in opt-in diagnostics.
+int cudaDeviceSynchronize(void){
+    int (*sync_device)(void)=NEXT(cudaDeviceSynchronize);
+    if(!sync_device)return 801;
+    int rc=sync_device();
+    if(rc || !pending_launch)return rc;
+    int error=pending_launch;
+    pending_launch=0;
+    return error;
+}
+
+static int launch_error(const void *host,int rc){
+    last=rc;
+    const char *strict=getenv("RCD_STRICT_ERRORS");
+    if(strict && !strcmp(strict,"1")){
+        pending_launch=rc;
+        struct image *im;
+        pthread_mutex_lock(&mutex);
+        struct binding *b=lookup(host,&im);
+        fprintf(stderr,"[rcd] launch failed: %s (error %d)\n",b?b->name:"<unknown>",rc);
+        pthread_mutex_unlock(&mutex);
+    }
+    return rc;
+}
+
+static int resolve_function(const void *host,void **args,void **result,const dim3 *grid,int *compact){
     // Resolve the host stub before touching CUDA so unrelated calls pass through.
     pthread_mutex_lock(&mutex);
     struct image *im;
@@ -178,6 +204,7 @@ static int function_for(const void *host,void **args,void **result,const dim3 *g
         pthread_mutex_unlock(&mutex);
         return last=801;
     }
+    if(compact)*compact=l->spec.compact_kv;
     // Multi-entry modules can share l across different bindings.
     if(single && l->function)fn=l->function;
     else {
@@ -190,14 +217,22 @@ static int function_for(const void *host,void **args,void **result,const dim3 *g
     return rc;
 }
 
+static int function_for(const void *host,void **args,void **result,const dim3 *grid){
+    return resolve_function(host,args,result,grid,NULL);
+}
+
 int cudaLaunchKernel(const void *host,dim3 grid,dim3 block,void **args,size_t shared,void *stream){
-    if(shared>UINT32_MAX)return last=1;
+    if(shared>UINT32_MAX)return launch_error(host,1);
     void *fn=NULL;
-    int rc=function_for(host,args,&fn,&grid);
+    int compact=0;
+    int rc=resolve_function(host,args,&fn,&grid,&compact);
+    if(!rc && compact){
+        if(shared!=73728 || block.x!=128 || block.y!=1 || block.z!=1)return launch_error(host,1);
+        shared=65536;
+    }
     if(rc==-1)return NEXT(cudaLaunchKernel)(host,grid,block,args,shared,stream);
     if(!rc)rc=launch(fn,grid.x,grid.y,grid.z,block.x,block.y,block.z,(unsigned)shared,stream,args,NULL);
-    if(rc)last=rc;
-    return rc;
+    return rc?launch_error(host,rc):0;
 }
 
 // CUDA 13 crt/device_functions.h. Compiled stubs cache an opaque handle.
@@ -220,6 +255,21 @@ int __cudaLaunchKernel(void *handle,dim3 grid,dim3 block,void **args,size_t shar
 
 // CUDA 12 cudaFuncAttributes layout. Driver attribute IDs 0..15.
 struct runtime_attributes { size_t shared,constant,local; int fields[13]; int reserved[16]; };
+// Resolve dynamic shared memory requests through the same per-entry module
+// used by cudaLaunchKernel, before libcudart tries loading the full fatbin.
+int cudaFuncSetAttribute(const void *host,int attr,int value){
+    void *fn=NULL;
+    int compact=0;
+    int rc=resolve_function(host,NULL,&fn,NULL,&compact);
+    if(compact && attr==8 && value==73728)value=65536;
+    if(rc==-1)return NEXT(cudaFuncSetAttribute)(host,attr,value);
+    if(rc)return last=rc;
+    int (*set)(void*,int,int)=dlsym(lib,"cuFuncSetAttribute");
+    if(!set)return last=801;
+    rc=set(fn,attr,value);
+    return rc ? (last=rc) : 0;
+}
+
 int cudaFuncGetAttributes(struct runtime_attributes *a,const void *host){
     if(!a)return last=1;
     void *fn=NULL;
@@ -250,4 +300,41 @@ int cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(int *n,const void *ho
 }
 int cudaOccupancyMaxActiveBlocksPerMultiprocessor(int *n,const void *host,int threads,size_t sh){
     return cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(n,host,threads,sh,0);
+}
+
+int cudaOccupancyAvailableDynamicSMemPerBlock(size_t *out,const void *host,int blocks,int threads){
+    if(!out || !host || blocks<=0 || threads<=0)return last=1;
+    void *fn=NULL;
+    int rc=function_for(host,NULL,&fn,NULL);
+    if(rc==-1)return NEXT(cudaOccupancyAvailableDynamicSMemPerBlock)(out,host,blocks,threads);
+    if(rc)return last=rc;
+    int (*direct)(size_t*,void*,int,int)=dlsym(lib,"cuOccupancyAvailableDynamicSMemPerBlock");
+    if(direct){
+        rc=direct(out,fn,blocks,threads);
+        if(rc!=801){
+            if(rc)last=rc;
+            return rc;
+        }
+    }
+    // Invert the driver's occupancy curve, including its allocation granularity.
+    int (*attr)(int*,int,void*)=dlsym(lib,"cuFuncGetAttribute");
+    int (*active)(int*,void*,int,size_t,unsigned)=dlsym(lib,"cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags");
+    if(!attr || !active)return last=801;
+    int limit=-1,n=0;
+    rc=attr(&limit,8,fn); // CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES
+    if(rc)return last=rc;
+    if(limit<0)return last=801;
+    rc=active(&n,fn,threads,0,0);
+    if(rc)return last=rc;
+    if(n<blocks)return last=1;
+    size_t lo=0,hi=(size_t)limit;
+    while(lo<hi){
+        size_t mid=lo+(hi-lo+1)/2;
+        rc=active(&n,fn,threads,mid,0);
+        if(rc)return last=rc;
+        if(n>=blocks)lo=mid;
+        else hi=mid-1;
+    }
+    *out=lo;
+    return 0;
 }

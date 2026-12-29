@@ -142,6 +142,7 @@ struct Emitter<'a> {
     frame: i64,
     local: bool,
     shared: bool,
+    compact_kv: bool,
 }
 impl Emitter<'_> {
     fn line(&mut self, s: String) {
@@ -809,7 +810,16 @@ impl Emitter<'_> {
                 let (a, b, c) = (v!(j), v!(j + 1), v!(j + 2));
                 line!("add.u32 %tmp, {a}, {b}");
                 if j >= 2 {
-                    line!("setp.lt.u32 {}, %tmp, {a}", r!(1))
+                    // Subtraction carries on no borrow, including x - 0.
+                    // Comparing the wrapped sum alone loses carry for -0.
+                    let neg_reg = |v: &str| v.starts_with("-R") || v.starts_with("-UR");
+                    if !ext && neg_reg(get(j)?) && !neg_reg(get(j + 1)?) {
+                        line!("setp.ge.u32 {}, {b}, {}", r!(1), reg(&get(j)?[1..])?)
+                    } else if !ext && neg_reg(get(j + 1)?) && !neg_reg(get(j)?) {
+                        line!("setp.ge.u32 {}, {a}, {}", r!(1), reg(&get(j + 1)?[1..])?)
+                    } else {
+                        line!("setp.lt.u32 {}, %tmp, {a}", r!(1))
+                    }
                 }
                 if j == 3 {
                     line!("add.u32 %carry, %tmp, {c}");
@@ -1022,9 +1032,9 @@ impl Emitter<'_> {
                 line!("add.u32 %ptr, {}, {}", reg(base)?, offset as u32);
                 let register = get(usize::from(!load))?;
                 let (words, ty) = match s {
-                    "LDL" | "STL" => (1, "u32"),
+                    "LDL" | "LDL.LU" | "STL" => (1, "u32"),
                     "LDL.U8" | "STL.U8" => (1, "u8"),
-                    "LDL.64" | "STL.64" => (2, "u32"),
+                    "LDL.64" | "LDL.LU.64" | "STL.64" => (2, "u32"),
                     "LDL.128" | "STL.128" => (4, "u32"),
                     _ => return Err(format!("unsupported {s}")),
                 };
@@ -1265,12 +1275,17 @@ impl Emitter<'_> {
             "HADD2" if s == "HADD2.F32" && get(1)? == "-RZ" => {
                 let (a, h) = get(2)?.split_once('.').ok_or("half")?;
                 pass(matches!(h, "H0_H0" | "H1_H1"), "half swizzle")?;
-                line!("mov.b32 {{%ha, %hb}}, {}", reg(a)?);
+                let src = a.strip_prefix('-').unwrap_or(a);
+                line!("mov.b32 {{%ha, %hb}}, {}", reg(src)?);
                 line!(
                     "cvt.f32.f16 {}, {}",
                     r!(0),
                     if h == "H0_H0" { "%ha" } else { "%hb" }
-                )
+                );
+                if src != a {
+                    // Flip the sign after widening, including for signed zero.
+                    line!("xor.b32 {}, {}, 0x80000000", r!(0), r!(0));
+                }
             }
             "HADD2" | "HMUL2" => {
                 self.packed_halves(get(1)?, get(2)?)?;
@@ -1341,7 +1356,15 @@ impl Emitter<'_> {
                         let (r, off) = address(mem)?;
                         (r, None, off)
                     };
-                let space = if shared { "shared" } else { "global" };
+                // Onesweep polls and publishes inter-block progress through
+                // STRONG.SYS words. Keep each access observable across retries.
+                let space = if shared {
+                    "shared"
+                } else if matches!(s, "LDG.E.STRONG.SYS" | "STG.E.STRONG.SYS") {
+                    "volatile.global"
+                } else {
+                    "global"
+                };
                 let adr = if shared {
                     self.shared = true;
                     let (r, m) = base.split_once(".X").unwrap_or((base, "1"));
@@ -1388,6 +1411,12 @@ impl Emitter<'_> {
                 if s.contains(".STRONG") {
                     line!("membar.gl")
                 }
+                // Fold the displacement in 32 bits before converting the
+                // rebased shared address to a backend pointer.
+                let off = if self.compact_kv && shared && off > 0 && !load {
+                    line!("add.u32 %ptr, %ptr, {off}");
+                    0
+                } else { off };
                 if root == "ST" {
                     line!("st.{width}{ty} [{adr}+{off}], {values}")
                 } else if s == "LDG.E.CONSTANT" || root == "LD" {
@@ -1412,20 +1441,31 @@ impl Emitter<'_> {
                 line!("fma.rn.{ty} {}, %tmp, %nt, %carry", r!(0));
             }
             "HFMA2" if s == "HFMA2.MMA" => {
+                // cuobjdump splits the packed multiplier into two decimal lanes.
+                let addend = match x {
+                    [_, _, hi, lo, c] if hi.parse::<f32>().is_ok() && lo.parse::<f32>().is_ok() => {
+                        line!("mov.b32 %nt, {}", self.raw);
+                        *c
+                    }
+                    [_, _, b, c] => {
+                        self.pack_half(b, "%nt")?;
+                        *c
+                    }
+                    _ => return Err("HFMA2.MMA operands".into()),
+                };
                 // ZLUDA's packed FP16 FMA can lose a subnormal after cancellation.
                 // FP64 retains the half product and the addend through cancellation
                 // and resolves halfway cases before rounding each result to FP16.
                 self.pack_half(get(1)?, "%tmp")?;
-                self.pack_half(get(2)?, "%nt")?;
-                if matches!(get(3)?, "-RZ" | "RZ" | "-URZ" | "URZ") {
+                if matches!(addend, "-RZ" | "RZ" | "-URZ" | "URZ") {
                     line!("mov.b32 %carry, 0");
                 } else {
-                    self.pack_half(get(3)?, "%carry")?;
+                    self.pack_half(addend, "%carry")?;
                 }
                 line!("mov.b32 %ptr, %tmp");
-                line!("mov.b32 %smem, %nt");
+                line!("mov.b32 %half_mul, %nt");
                 for lane in ["%ha", "%hb"] {
-                    for (src, wide) in [("%ptr", "%wide"), ("%smem", "%prod"), ("%carry", "%double_b")]
+                    for (src, wide) in [("%ptr", "%wide"), ("%half_mul", "%prod"), ("%carry", "%double_b")]
                     {
                         line!("mov.b32 {{%ha, %hb}}, {src}");
                         line!("cvt.f64.f16 {wide}, {lane}");
@@ -1766,18 +1806,41 @@ impl Emitter<'_> {
                     r!(1)
                 )
             }
-            "LDSM" if matches!(s, "LDSM.16.M88.2" | "LDSM.16.MT88.4") => {
-                let (count, transpose) = if s == "LDSM.16.M88.2" {
-                    (2, "")
-                } else {
-                    (4, ".trans")
+            "LDGSTS" if s == "LDGSTS.E.BYPASS.LTC128B.128" && x.len() == 2 => {
+                let mem = |i| -> Res<_> {
+                    get(i)?.strip_prefix('[').and_then(|v| v.strip_suffix(']'))
+                        .ok_or_else(|| "copy address".into())
                 };
+                let (dst, disp) = address(mem(0)?)?;
+                let (src, off) = address(mem(1)?)?;
+                self.shared = true;
+                self.addr64(src.strip_suffix(".64").ok_or("copy source width")?)?;
+                line!("add.u32 %ptr, %smem, {}", reg(dst)?);
+                let disp = if disp < 0 {
+                    line!("sub.u32 %ptr, %ptr, {}", disp.unsigned_abs());
+                    0
+                } else if self.compact_kv && disp >= 8192 {
+                    line!("add.u32 %ptr, %ptr, {disp}");
+                    0
+                } else {
+                    disp
+                };
+                line!("ld.global.v4.u32 {{%t1,%t2,%t3,%t4}}, [%wide{off:+}]");
+                line!("st.shared.v4.u32 [%ptr{disp:+}], {{%t1,%t2,%t3,%t4}}");
+            }
+            "LDSM" if matches!(s, "LDSM.16.M88.2" | "LDSM.16.M88.4" | "LDSM.16.MT88.4") => {
+                let count = if s.ends_with(".2") { 2 } else { 4 };
+                let transpose = if s.contains("MT88") { ".trans" } else { "" };
                 let base = get(1)?
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
                     .ok_or("LDSM address")?;
                 self.shared = true;
+                let (base, disp) = address(base)?;
                 line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                if disp != 0 {
+                    line!("add.u32 %ptr, %ptr, {disp}");
+                }
                 line!(
                     "ldmatrix.sync.aligned.m8n8.x{count}{transpose}.shared.b16 {}, [%ptr]",
                     fragment(get(0)?, count)?
@@ -1862,7 +1925,11 @@ impl Emitter<'_> {
                 self.shared = true;
                 let (base, uniform) = mem.split_once('+').ok_or("shared increment address")?;
                 let (uniform, offset) = address(uniform)?;
-                line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                if let Some(index) = base.strip_suffix(".X4") {
+                    line!("mad.lo.u32 %ptr, {}, 4, %smem", reg(index)?);
+                } else {
+                    line!("add.u32 %ptr, %smem, {}", reg(base)?);
+                }
                 if uniform != "URZ" {
                     pass(uniform.starts_with("UR"), "shared uniform address")?;
                     line!("add.u32 %ptr, %ptr, {}", reg(uniform)?);
@@ -1888,12 +1955,12 @@ impl Emitter<'_> {
             "ATOMS" if matches!(s, "ATOMS.ADD" | "ATOMS.ADD.S32") => {
                 let (base, offset) = address(get(1)?.trim_matches(['[', ']']))?;
                 self.shared = true;
-                let base = if base.is_empty() {
-                    "0".into()
+                if let Some(index) = base.strip_suffix(".X4") {
+                    line!("mad.lo.u32 %ptr, {}, 4, %smem", reg(index)?);
                 } else {
-                    reg(base)?
-                };
-                line!("add.u32 %ptr, %smem, {base}");
+                    let base = if base.is_empty() { "0".into() } else { reg(base)? };
+                    line!("add.u32 %ptr, %smem, {base}");
+                }
                 let dst = if get(0)? == "RZ" { self.temp() } else { r!(0) };
                 line!("atom.shared.add.u32 {dst}, [%ptr{offset:+}], {}", v!(2));
             }
@@ -2143,7 +2210,7 @@ pub fn lower(
     smem: Option<u64>,
     banks: Option<&super::banks::Banks>,
 ) -> Res<String> {
-    lower_with_callees(name, listing, info, bank, code, smem, banks, &[])
+    lower_with_callees(name, listing, info, bank, code, smem, banks, &[], &[])
 }
 pub fn lower_with_callees(
     name: &str,
@@ -2154,6 +2221,7 @@ pub fn lower_with_callees(
     smem: Option<u64>,
     banks: Option<&super::banks::Banks>,
     callees: &[i64],
+    assertions: &[u64],
 ) -> Res<String> {
     pass(
         name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
@@ -2175,6 +2243,7 @@ pub fn lower_with_callees(
         frame: 0,
         local: false,
         shared: false,
+        compact_kv: false,
     };
     let mut ins = vec![];
     let mut labels = std::collections::BTreeSet::new();
@@ -2215,6 +2284,12 @@ pub fn lower_with_callees(
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
+        // Only a relocation at this exact instruction identifies the assertion.
+        let text = if text == "CALL.ABS.NOINC 0x0" && assertions.contains(&(pc as u64)) {
+            "BPT.TRAP 0x1".to_owned()
+        } else {
+            text
+        };
         if text.contains("CALL.REL.NOINC R") {
             labels.extend(callees.iter().copied());
         }
@@ -2350,8 +2425,25 @@ pub fn lower_with_callees(
     let has_async_copy = ins
         .iter()
         .any(|(_, op, _)| op.contains("LDGSTS") || op.contains("LDGDEPBAR"));
+    let synchronous_pipeline = ins.iter().any(|(_, op, _)| op.contains("LDGSTS.E.BYPASS.LTC128B.128 "))
+        && ins.iter().all(|(_, op, _)| !op.contains("LDGSTS") || op.contains("LDGSTS.E.BYPASS.LTC128B.128 "));
     let mut offsets = Vec::with_capacity(ins.len() + 1);
     let mut skip_to = 0;
+    // vLLM 0.6.6 SM80 single and multi-split schedules. Match the full
+    // instruction stream before changing the lifetime of shared tiles.
+    let schedule = code.filter(|_| name.starts_with("_Z24flash_fwd_splitkv_kernel")
+        && smem == Some(0)).and_then(|bytes| {
+        use sha2::{Digest, Sha256};
+        match format!("{:x}", Sha256::digest(bytes)).as_str() {
+            "a44a10f5d321cf2f7bcaf7109d3d29ecf26660027aa30e3dfe08164fedd47a4c" =>
+                Some((0x3020, [0x3cc0,0x3e10,0x4260,0x44d0,0x9e50,0x9e90,0xa0d0,0xa760])),
+            "7811a960abf7ebfbdc26e9a5eda6f0224a7ced2f4ae82118968d4020d4cd23ab" =>
+                Some((0x3080, [0x3e60,0x3fd0,0x44c0,0x44f0,0xa120,0xa340,0xa3c0,0xa950])),
+            _ => None,
+        }
+    });
+    let compact_kv = schedule.is_some();
+    e.compact_kv = compact_kv;
     for (idx, (pc, text, raw)) in ins.iter().cloned().enumerate() {
         offsets.push(e.body.len());
         if idx < skip_to {
@@ -2390,6 +2482,37 @@ pub fn lower_with_callees(
         e.raw = raw;
         if labels.contains(&pc) {
             writeln!(e.body, "L{pc}:").unwrap()
+        }
+        if let Some((barrier, loads)) = schedule {
+            // Move K and V down 8 KiB. Stage Q at the end of V's space,
+            // then retain its four warp fragments across the KV loop.
+            if pc == barrier {
+                pass(text == "BAR.SYNC 0x0", "split KV barrier")?;
+                e.body.push_str(include_str!("splitkv_q.ptx"));
+                e.body.push('\n');
+                continue;
+            }
+            if let Some(index) = loads.iter().position(|&load| pc == load) {
+                let i = (index % 4) as i64;
+                let dst = text.strip_prefix("LDSM.16.M88.4 ").and_then(|s| s.split_once(','))
+                    .ok_or("split KV query load")?.0;
+                for j in 0..4 {
+                    e.line(format!("mov.b32 {}, %query{}", next(dst, j)?, 4*i+j));
+                }
+                continue;
+            }
+            if text.contains("LDGSTS.") || text.contains("STS.") || text.contains("LDSM.") {
+                e.line("mov.u32 %smem, dynamic_shared".into());
+                if pc >= 0xe740 {
+                    // The output epilogue owns the entire allocation.
+                } else if pc < 0x2590 {
+                    e.line("add.u32 %smem, %smem, 57344".into());
+                } else {
+                    e.line("sub.u32 %smem, %smem, 8192".into());
+                }
+            } else if text.starts_with("STS ") || text.starts_with("LDS.") {
+                e.line("mov.u32 %smem, dynamic_shared".into());
+            }
         }
         let (guard, op) = if text.starts_with('@') {
             text.split_once(' ').ok_or("guard")?
@@ -2441,6 +2564,12 @@ pub fn lower_with_callees(
                     !labels.contains(p) && t == "DEPBAR.LE SB0, 0x0"
                 })
         };
+        // Synchronous copies complete before the next instruction. Retain
+        // CTA barriers, eliding only the copy group's commit and full wait.
+        if synchronous_pipeline && guard.is_empty()
+            && (op == "LDGDEPBAR" || (op == "DEPBAR.LE" && x == ["SB0", "0x0"])) {
+            continue;
+        }
         if matches!(op, "LDGSTS.E.128.ZFILL" | "LDGSTS.E.128") && guard.is_empty() && copy_wait {
             let wait = {
                 let mut n = 1;
@@ -2521,6 +2650,20 @@ pub fn lower_with_callees(
                 continue;
             }
         }
+        // CUB Onesweep tests whether all active lanes have the same mask.
+        // URZ discards the broadcast value, leaving only the predicate.
+        if op == "R2UR" && x.len() == 3 && x[1] == "URZ" && guard.is_empty() {
+            pass(x[0].starts_with('P') && x[0] != "PT" && x[2].starts_with('R'), "R2UR predicate")?;
+            let dst = reg(x[0])?;
+            let src = reg(x[2])?;
+            e.line("activemask.b32 %carry".into());
+            e.line("brev.b32 %tmp, %carry".into());
+            e.line("clz.b32 %tmp, %tmp".into());
+            e.line(format!("shfl.sync.idx.b32 %ptr, {src}, %tmp, 31, %carry"));
+            e.line(format!("setp.eq.u32 %cond, {src}, %ptr"));
+            e.line(format!("vote.sync.all.pred {dst}, %cond, %carry"));
+            continue;
+        }
         // A predicated vector-to-uniform transfer selects one participating
         // lane and broadcasts its value even to lanes whose guard was false.
         if op == "R2UR" && x.len() == 2 {
@@ -2595,7 +2738,7 @@ pub fn lower_with_callees(
         ".version {version}\n.target sm_80\n.address_size 64\n{globals}{dynamic}.visible .entry {name}({args})\n{{\n"
     );
     for (ty, names) in [
-        ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase"),
+        ("b32", "r<256> u<64> t<32> tmp nt ptr carry smem localbase half_mul"),
         ("b64", "wide prod"),
         ("b16", "ha hb"),
         ("pred", "p<8> q<8> yes cond negp"),
@@ -2621,6 +2764,9 @@ pub fn lower_with_callees(
     }
     if e.frame > 0 {
         writeln!(out, ".local .align 16 .b8 frame[{}];\n.reg .b32 %stacktop;\nmov.u32 %stacktop, frame;\nadd.u32 %stacktop, %stacktop, {};", e.frame, e.frame).unwrap();
+    }
+    if compact_kv {
+        out.push_str("// RCD_SPLITKV_64K\n.reg .b32 %query<16>;\n.reg .b32 %qaddr;\n");
     }
     if e.shared {
         let size = smem.ok_or("missing shared storage")?;
@@ -2651,6 +2797,15 @@ pub fn lower_with_callees(
         }
     }
     out.push_str("setp.eq.u32 %yes, 0, 0;\n");
+    if compact_kv {
+        // Predicated loads can leave inactive inputs to R2UR undefined.
+        // Give these lanes deterministic values before warp shuffles.
+        for (bank, count) in [("r", 255), ("u", 64)] {
+            for i in 0..count {
+                writeln!(out, "mov.u32 %{bank}{i}, 0;").unwrap();
+            }
+        }
+    }
     out.push_str(&e.body);
     out.push_str("}\n");
     Ok(out)
@@ -2687,6 +2842,19 @@ mod tests {
     }
 
     #[test]
+    fn hadd2_f32_signed_half_source() {
+        for (lane, half) in [("H0_H0", "%ha"), ("H1_H1", "%hb")] {
+            for sign in ["", "-"] {
+                let ptx = single(&format!("HADD2.F32 R14, -RZ, {sign}R8.{lane}")).unwrap();
+                assert!(ptx.contains("mov.b32 {%ha, %hb}, %r8"));
+                assert!(ptx.contains(&format!("cvt.f32.f16 %r14, {half}")));
+                assert_eq!(ptx.contains("xor.b32 %r14, %r14, 0x80000000"), sign == "-");
+            }
+        }
+        assert!(single("HADD2.F32 R14, -RZ, --R8.H0_H0").is_err());
+    }
+
+    #[test]
     fn shared_pointer_metadata_distinguishes_global_pointers() {
         for (space, shared) in [(2, true), (4, false)] {
             let info = [
@@ -2719,6 +2887,34 @@ mod tests {
             .map(|(i, op)| format!("/*{:04x}*/ {op} ; /* 0x0 */\n/* 0x0 */\n", i * 16))
             .collect();
         lower("probe", &listing, &[], bank, None, Some(32), None)
+    }
+
+    #[test]
+    fn flash_copy_preserves_predicate_barrier_and_matrix_offset() {
+        let ops = [
+            "@!P1 LDGSTS.E.BYPASS.LTC128B.128 [R2+0x10], [R10.64]",
+            "LDGDEPBAR",
+            "DEPBAR.LE SB0, 0x0",
+            "BAR.SYNC.DEFER_BLOCKING 0x0",
+            "LDSM.16.M88.4 R28, [R2+0x10]",
+        ];
+        let ptx = sequence(&ops, &[]).unwrap();
+        let mut tail = ptx.as_str();
+        for token in [
+            "@%p1 bra skip0;", "ld.global.v4.u32", "st.shared.v4.u32 [%ptr+16]",
+            "skip0:", "bar.sync 0;", "add.u32 %ptr, %ptr, 16;",
+            "ldmatrix.sync.aligned.m8n8.x4.shared.b16",
+        ] {
+            tail = tail.split_once(token).unwrap_or_else(|| panic!("missing {token}")).1;
+        }
+        assert!(sequence(&[ops[0], ops[1], "DEPBAR.LE SB0, 0x1"], &[]).is_err());
+        let split = sequence(&[
+            "LDGSTS.E.BYPASS.LTC128B.128 [R252+-0x7c00], [R186.64]",
+            ops[1], ops[2],
+        ], &[]).unwrap();
+        assert!(split.contains("sub.u32 %ptr, %ptr, 31744;"));
+        assert!(split.contains("st.shared.v4.u32 [%ptr+0]"));
+        assert!(single("F2F.F32.F64 R16, R4").is_ok());
     }
 
     #[test]
@@ -2828,7 +3024,7 @@ mod tests {
             .map(|(i, op)| format!("/*{:04x}*/ {op} ; /* 0x0 */\n/* 0x0 */\n", i * 16))
             .collect();
         let ptx =
-            lower_with_callees("probe", &listing, &[], &[], None, None, None, &[48, 64]).unwrap();
+            lower_with_callees("probe", &listing, &[], &[], None, None, None, &[48, 64], &[]).unwrap();
         for pair in ["{%r6, %r7}", "{%r8, %r9}"] {
             assert!(ptx.contains(&format!("mov.b64 %wide, {pair};")));
         }
@@ -2851,6 +3047,7 @@ mod tests {
     fn shared_atomic_spin_returns_success_and_increment_is_per_lane() {
         for (op,ptx) in [
             ("ATOMS.POPC.INC.32 RZ, [R9+URZ+0x8]","atom.shared.add.u32 %tmp, [%ptr+8], 1;"),
+            ("ATOMS.POPC.INC.32 RZ, [R8.X4+UR15]","mad.lo.u32 %ptr, %r8, 4, %smem;"),
             ("ATOMS.CAST.SPIN R5, [RZ], R4, R5","atom.shared.cas.b32 %tmp, [%ptr+0], %r4, %r5;\nsetp.eq.u32 %cond, %tmp, %r4;\nselp.u32 %r5, 1, 0, %cond;"),
         ] {
             let listing=format!("/*0000*/ {op} ; /* 0x0 */\n/* 0x0 */\n");
@@ -2871,6 +3068,38 @@ mod tests {
             .unwrap()
             .contains("selp.b32 %r3, %carry, %tmp, %p0;"));
     }
+    #[test]
+    fn packed_multiplier_preserves_addend_and_shared_base() {
+        let ptx = single("HFMA2.MMA R5, R5, 1, 1, R15").unwrap();
+        assert!(ptx.contains("mov.b32 %carry, %r15;"));
+        assert!(!ptx.contains("mov.b32 %smem,"));
+        assert!(single("HFMA2.MMA R5, R5, R6, R7, R8").is_err());
+    }
+
+    #[test]
+    fn subtraction_carries_when_subtrahend_is_zero() {
+        let uniform = single("UIADD3 UR4, UP0, -UR24, UR4, URZ").unwrap();
+        assert!(uniform.contains("setp.ge.u32 %q0, %u4, %u24;"));
+        let vector = single("IADD3 R22, P0, R20, -R25, RZ").unwrap();
+        assert!(vector.contains("setp.ge.u32 %p0, %r20, %r25;"));
+        let add = single("IADD3 R22, P0, R20, R25, RZ").unwrap();
+        assert!(add.contains("setp.lt.u32 %p0, %tmp, %r20;"));
+    }
+
+    #[test]
+    fn onesweep_uniform_mask_and_scaled_atomic() {
+        assert!(single("LDG.E.STRONG.SYS R23, [R20.64]").unwrap().contains("ld.volatile.global.u32"));
+        assert!(single("STG.E.STRONG.SYS [R18.64], R17").unwrap().contains("st.volatile.global.u32"));
+        let ptx = single("R2UR P2, URZ, R17").unwrap();
+        assert!(ptx.contains("shfl.sync.idx.b32 %ptr, %r17, %tmp, 31, %carry"));
+        assert!(ptx.contains("vote.sync.all.pred %p2, %cond, %carry"));
+        assert!(single("R2UR P2, UR4, R17").is_err());
+        let listing = "/*0000*/ ATOMS.ADD R17, [R17.X4], R16 ; /* 0x0 */\n/* 0x0 */\n";
+        let ptx = lower("probe", listing, &[], &[], None, Some(64), None).unwrap();
+        assert!(ptx.contains("mad.lo.u32 %ptr, %r17, 4, %smem;"));
+        assert!(ptx.contains("atom.shared.add.u32 %r17, [%ptr+0], %r16;"));
+    }
+
     #[test]
     fn packed_math_and_warp_bitwise_ops() {
         let half = single("HFMA2.MMA R7, R0, R7, R6").unwrap();
@@ -3034,6 +3263,17 @@ mod tests {
         assert!(single("@!P0 EXIT")
             .unwrap()
             .contains("@%p0 bra skip0;\nret;"));
+    }
+
+    #[test]
+    fn assertion_requires_matching_relocation() {
+        let listing = "/*0000*/ CALL.ABS.NOINC 0x0 ; /* 0x0 */\n/* 0x0 */\n";
+        let lower = |pcs: &[u64]| {
+            lower_with_callees("probe", listing, &[], &[], None, None, None, &[], pcs)
+        };
+        assert!(lower(&[0]).unwrap().contains("trap;"));
+        assert!(lower(&[]).is_err());
+        assert!(lower(&[16]).is_err());
     }
 
     #[test]

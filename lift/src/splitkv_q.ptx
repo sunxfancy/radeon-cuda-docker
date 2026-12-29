@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MPL-2.0
+bar.sync 0;
+mov.u32 %smem, dynamic_shared;
+add.u32 %smem, %smem, 57344;
+// Warp owns 16 rows. Lane bit 4 selects the second 8-half vector.
+mov.u32 %ptr, %tid.x;
+shr.u32 %tmp, %ptr, 5;
+shl.b32 %qaddr, %tmp, 11;
+and.b32 %tmp, %ptr, 15;
+shl.b32 %tmp, %tmp, 7;
+or.b32 %qaddr, %qaddr, %tmp;
+and.b32 %tmp, %ptr, 16;
+and.b32 %ptr, %ptr, 7;
+shl.b32 %ptr, %ptr, 4;
+xor.b32 %tmp, %tmp, %ptr;
+add.u32 %qaddr, %qaddr, %tmp;
+add.u32 %qaddr, %qaddr, %smem;
+ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%query0,%query1,%query2,%query3}, [%qaddr];
+xor.b32 %ptr, %qaddr, 32;
+ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%query4,%query5,%query6,%query7}, [%ptr];
+xor.b32 %qaddr, %qaddr, 64;
+ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%query8,%query9,%query10,%query11}, [%qaddr];
+xor.b32 %ptr, %qaddr, 32;
+ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%query12,%query13,%query14,%query15}, [%ptr];
+bar.sync 0;
