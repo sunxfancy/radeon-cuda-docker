@@ -34,8 +34,8 @@ def wrapper(name, sig, other):
     types = sig.split(', ')
     if types.count('CUstream') == 1:
         stream = f'a{types.index("CUstream")}'
-    elif name == 'cuLaunchKernelEx' and types[0] == 'const CUlaunchConfig *':
-        stream = '(a0 ? a0->hStream : NULL)'
+    elif name == 'cuLaunchKernelEx' and sig == 'const CUlaunchConfig *, CUfunction, void **, void **':
+        return '// cuLaunchKernelEx_ptsz copies the launch config in streams.c'
     else:
         raise ValueError(f'{name}: ambiguous stream')
     if name == 'cuMemsetD2D32Async':

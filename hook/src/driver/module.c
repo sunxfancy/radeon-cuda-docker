@@ -52,7 +52,23 @@ int rcd_convert(const void *input, int file, char **result, const char *kernel,s
     }
     if(!rcd_read_at(fd,base,&h,sizeof h) || memcmp(h.e_ident,ELFMAG,SELFMAG) ||
        h.e_machine!=EM_CUDA || h.e_ident[EI_CLASS]!=ELFCLASS64 ||
-       h.e_ident[EI_DATA]!=ELFDATA2LSB || (h.e_flags&255)!=80) goto out;
+       h.e_ident[EI_DATA]!=ELFDATA2LSB) goto out;
+    // SM86 is opt-in and file-scoped. Do not claim to recover every entry
+    // of a large application CUBIN or interpret SM86 with the SM80 decoder.
+    if(file && (h.e_flags&255)==86){
+        const char *path=getenv("RCD_SM86_FILE"),*entries=getenv("RCD_SM86_ENTRIES");
+        if(!path || strcmp(path,input) || !entries || !*entries)goto out;
+        struct stat image;
+        rc=-1;
+        if(strlen(entries)>4096 || fstat(fd,&image) || !S_ISREG(image.st_mode) ||
+           image.st_size<64 || image.st_size>(128u<<20))goto out;
+        n=image.st_size;
+        buf=malloc(n);
+        if(!buf || !rcd_read_at(fd,0,buf,n))goto out;
+        kernel=entries;
+        goto translate;
+    }
+    if((h.e_flags&255)!=80)goto out;
     rc=-1;
     if(!h.e_shnum || h.e_shentsize!=sizeof(Elf64_Shdr) || h.e_shoff>LIMIT ||
        h.e_shstrndx>=h.e_shnum) goto out;
@@ -91,7 +107,7 @@ translate: ;
         "--library-path",
         "/rcd/noble","/hook/bin/rcd-het","--worker","--memfd",(char*)kernel,NULL};
     char **argv=access(noble[0],X_OK)==0 ? noble : normal;
-    char *env[]={"PATH=/hook/bin:/usr/bin:/bin","HOME=/tmp","LC_ALL=C.UTF-8",NULL,NULL,NULL};
+    char *env[]={"PATH=/hook/bin:/usr/bin:/bin","HOME=/tmp","LC_ALL=C.UTF-8",NULL,NULL,NULL,NULL,NULL,NULL};
     char selection[64]="RCD_SPECIALIZE=";
     if(spec && spec->count){
         for(int i=0;i<spec->count;i++)
@@ -101,6 +117,23 @@ translate: ;
 #if defined(RCD_SM90_PROBE) && !defined(RCD_DEFERRED_TEST)
     if (getenv("RCD_EXPERIMENTAL_SM90") && !strcmp(getenv("RCD_EXPERIMENTAL_SM90"),"1")) env[env[3] ? 4 : 3]="RCD_EXPERIMENTAL_SM90=1";
 #endif
+    if(dlsym(RTLD_DEFAULT,"rcd_soft_texture_v1"))
+        env[env[4]?5:env[3]?4:3]="RCD_SOFT_TEXTURE=1";
+    const char *multi=getenv("RCD_MULTI_CUBIN");
+    char sm_count[48];
+    if(multi && !strcmp(multi,"1")){
+        int i=3;
+        while(env[i])i++;
+        env[i++]="RCD_MULTI_CUBIN=1";
+        int (*current)(int *)=dlsym(RTLD_NEXT,"cuCtxGetDevice");
+        int (*attribute)(int *,int,int)=dlsym(RTLD_NEXT,"cuDeviceGetAttribute");
+        int device,count;
+        // CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, in the active context.
+        if(current && attribute && !current(&device) && !attribute(&count,16,device) && count>0){
+            snprintf(sm_count,sizeof sm_count,"RCD_SM_COUNT=%d",count);
+            env[i]=sm_count;
+        }
+    }
     pid_t pid;
     // Inherit only this request's buffer, even during concurrent spawns.
     posix_spawn_file_actions_t actions;
@@ -173,9 +206,51 @@ int cuModuleLoadFatBinary(void **m,const void *data){
     START(data,0);
     FINISH(r ? REAL(cuModuleLoadData)(m,ptx) : REAL(cuModuleLoadFatBinary)(m,data));
 }
+#ifdef RCD_SM90_PROBE
+// Select one self-contained translation unit from a linked wrapper. Only
+// enable this for a known DSO and entry family, never for general device linking.
+static int linked_unit(const void *data,char **ptx){
+    const char *path=getenv("RCD_LINKED_DSO"),*index=getenv("RCD_LINKED_UNIT");
+    const char *entry=getenv("RCD_LINKED_ENTRY");
+    Dl_info info={0};
+    if(!path || !index || !entry || !*entry || !dladdr(data,&info) ||
+       !info.dli_fname || strcmp(path,info.dli_fname))return 0;
+    char *end;
+    unsigned long slot=strtoul(index,&end,10);
+    if(end==index || *end || slot>=4096)return -1;
+    struct {uint32_t magic,version; uintptr_t image,units;} w;
+    int fd=open("/proc/self/mem",O_RDONLY|O_CLOEXEC);
+    if(fd<0)return -1;
+    int rc=0;
+    uintptr_t unit=0;
+    if(rcd_read_at(fd,(uintptr_t)data,&w,sizeof w) && w.magic==0x466243b1 && w.version==2){
+        rc=-1;
+        if(!w.units || w.units>UINTPTR_MAX-slot*sizeof(unit))goto done;
+        for(unsigned long i=0;i<=slot;i++)
+            if(!rcd_read_at(fd,w.units+i*sizeof(unit),&unit,sizeof unit) || !unit)goto done;
+        uint32_t magic;
+        if(!rcd_read_at(fd,unit,&magic,sizeof magic) || magic!=0xba55ed50)goto done;
+        if(rcd_convert((void*)unit,0,ptx,NULL,NULL)!=1)goto done;
+        int found=0;
+        for(char *q=*ptx;(q=strstr(q,".weak .entry "));q+=13){
+            if(q!=*ptx && q[-1]!='\n')continue;
+            if(!strncmp(q+13,entry,strlen(entry)))found=1;
+            memset(q,' ',5);
+        }
+        if(!found){free(*ptx);*ptx=NULL;goto done;}
+        rc=1;
+    }
+done:
+    close(fd);
+    return rc;
+}
+#endif
 int cuLibraryLoadData(void **lib,const void *data,int *jit,void **jv,unsigned jc,
                       int *opts,void **vals,unsigned count){
     START(data,0);
+#ifdef RCD_SM90_PROBE
+    if(!r && !jc && (r=linked_unit(data,&ptx))<0)return BAD_IMAGE;
+#endif
     // The caller preserves its Fatbin, not our temporary PTX. Drop the optional
     // CU_LIBRARY_BINARY_IS_PRESERVED hint so the driver owns the converted code.
     int kept[16];

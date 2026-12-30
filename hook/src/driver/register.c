@@ -221,7 +221,23 @@ static int function_for(const void *host,void **args,void **result,const dim3 *g
     return resolve_function(host,args,result,grid,NULL);
 }
 
-int cudaLaunchKernel(const void *host,dim3 grid,dim3 block,void **args,size_t shared,void *stream){
+// Pass cudaStreamPerThread explicitly to the ordinary runtime APIs. The
+// provider has working legacy entry points but returns 801 for _ptsz.
+static void *per_thread_stream(void *stream){
+    return stream?stream:(void *)(uintptr_t)2;
+}
+int cudaStreamQuery_ptsz(void *stream){
+    int (*query)(void *)=dlsym(RTLD_NEXT,"cudaStreamQuery");
+    return query?query(per_thread_stream(stream)):(last=801);
+}
+int cudaEventRecord_ptsz(void *event,void *stream){
+    int (*record)(void *,void *)=dlsym(RTLD_NEXT,"cudaEventRecord");
+    return record?record(event,per_thread_stream(stream)):(last=801);
+}
+
+int cudaLaunchKernel(const void *,dim3,dim3,void **,size_t,void *);
+int cudaLaunchKernel_ptsz(const void *,dim3,dim3,void **,size_t,void *);
+static int launch_runtime(const void *host,dim3 grid,dim3 block,void **args,size_t shared,void *stream,int ptsz){
     if(shared>UINT32_MAX)return launch_error(host,1);
     void *fn=NULL;
     int compact=0;
@@ -230,9 +246,22 @@ int cudaLaunchKernel(const void *host,dim3 grid,dim3 block,void **args,size_t sh
         if(shared!=73728 || block.x!=128 || block.y!=1 || block.z!=1)return launch_error(host,1);
         shared=65536;
     }
-    if(rc==-1)return NEXT(cudaLaunchKernel)(host,grid,block,args,shared,stream);
+    if(rc==-1){
+        __typeof__(&cudaLaunchKernel) next=ptsz?NEXT(cudaLaunchKernel_ptsz):NEXT(cudaLaunchKernel);
+        return next?next(host,grid,block,args,shared,stream):(last=801);
+    }
+    // cuLaunchKernel has legacy default-stream semantics. Preserve the
+    // per-thread default for _ptsz callers via CU_STREAM_PER_THREAD.
+    if(ptsz)stream=per_thread_stream(stream);
     if(!rc)rc=launch(fn,grid.x,grid.y,grid.z,block.x,block.y,block.z,(unsigned)shared,stream,args,NULL);
     return rc?launch_error(host,rc):0;
+}
+
+int cudaLaunchKernel(const void *host,dim3 grid,dim3 block,void **args,size_t shared,void *stream){
+    return launch_runtime(host,grid,block,args,shared,stream,0);
+}
+int cudaLaunchKernel_ptsz(const void *host,dim3 grid,dim3 block,void **args,size_t shared,void *stream){
+    return launch_runtime(host,grid,block,args,shared,stream,1);
 }
 
 // CUDA 13 crt/device_functions.h. Compiled stubs cache an opaque handle.

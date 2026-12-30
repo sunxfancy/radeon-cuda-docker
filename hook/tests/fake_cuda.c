@@ -14,3 +14,20 @@ STUB(cuCtxGetCurrent)
 STUB(cuModuleUnload)
 STUB(cuStreamBeginCapture_v2)
 STUB(cuStreamGetCaptureInfo_v2)
+STUB(cuStreamSynchronize_ptsz)
+STUB(cuLinkCreate_v2)
+STUB(cuLinkAddData_v2)
+STUB(cuLinkComplete)
+STUB(cuLinkDestroy)
+STUB(cuLaunchKernelEx_ptsz)
+void *last_stream;
+int cuStreamSynchronize(void *stream) {
+    last_stream = stream;
+    return 600;
+}
+struct config_prefix { unsigned grid[3], block[3], shared; void *stream; };
+int cuLaunchKernelEx(const struct config_prefix *config, void *fn, void **params, void **extra) {
+    (void)fn; (void)params; (void)extra;
+    last_stream = config->stream;
+    return 701;
+}

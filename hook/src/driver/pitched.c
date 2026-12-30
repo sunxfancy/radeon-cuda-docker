@@ -3,6 +3,7 @@
 #define __CUDA_API_VERSION_INTERNAL
 #include <cuda.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
 #include "redirect.h"
@@ -100,7 +101,31 @@ ADAPT(cuMemsetD2D8Async_ptsz,(FILL_ARGS,CUstream s),(dst,pitch,v,w,h,s),fill8(ds
 #undef COPY
 #undef ADAPT
 
+static int linear_pitch(void){
+    const char *enable=getenv("RCD_LINEAR_PITCH");
+    return enable && !strcmp(enable,"1");
+}
+CUresult cuMemAllocPitch_v2(CUdeviceptr *dst,size_t *pitch,size_t width,size_t height,unsigned elem){
+    if(!linear_pitch()){
+        __typeof__(&cuMemAllocPitch_v2) native=dlsym(RTLD_NEXT,"cuMemAllocPitch_v2");
+        return native?native(dst,pitch,width,height,elem):CUDA_ERROR_NOT_SUPPORTED;
+    }
+    if(!dst || !pitch || !width || !height || width>SIZE_MAX-511 ||
+       (elem!=4 && elem!=8 && elem!=16))return CUDA_ERROR_INVALID_VALUE;
+    size_t stride=(width+511)&~(size_t)511;
+    if(height>SIZE_MAX/stride)return CUDA_ERROR_INVALID_VALUE;
+    __typeof__(&cuMemAlloc_v2) alloc=dlsym(RTLD_NEXT,"cuMemAlloc_v2");
+    if(!alloc)return CUDA_ERROR_NOT_SUPPORTED;
+    CUresult rc=alloc(dst,stride*height);
+    if(rc==CUDA_SUCCESS)*pitch=stride;
+    return rc;
+}
 void pitch_redirect(const char *name,void **p,int version,uint64_t flags){
+    if(p && *p && version>=3020 && version<=12080 && !flags &&
+       !strcmp(name,"cuMemAllocPitch") && linear_pitch()){
+        *p=(void*)cuMemAllocPitch_v2;
+        return;
+    }
     if(!p || version<3020 || version>12080 || flags>2 ||
        (flags==2 && version<7000) || !stub801(*p))return;
 #define ROUTE(api,sym) if(!strcmp(name,#api))*p=flags==2?(void*)sym##_ptsz:(void*)sym

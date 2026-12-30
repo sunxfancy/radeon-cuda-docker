@@ -14,6 +14,7 @@ use std::fmt::{self, Write};
 enum Op {
     Stack,
     StackMov,
+    ParamWord(u8, u16),
     Descriptor,
     Special(u8, &'static str),
     Lea(u8, u8, bool, u8, u8),
@@ -33,6 +34,11 @@ fn decode(word: &[u8]) -> Option<Op> {
     match (lo, hi) {
         (0xa0000017a02, 0xf00) => Some(Op::StackMov),
         (0xa00ff017624, 0x078e00ff) => Some(Op::Stack),
+        // IMAD.MOV.U32 with RZ multiplicands and an aligned bank-0 argument.
+        (_, 0x078e00ff) if lo & !0x003fff00_00ff0000 == 0xff007624 && dst != 255 => {
+            let offset = ((lo >> 38) as u16).checked_sub(0x160)?;
+            Some(Op::ParamWord(dst, offset))
+        }
         (0x460000047ab9, 0xa00) => Some(Op::Descriptor),
         (0x794d, 0x3800000) => Some(Op::Exit),
         (0xfffffff000007947, 0x383ffff) => Some(Op::Spin),
@@ -88,6 +94,11 @@ impl fmt::Display for Op {
             Op::Extra(inst) => write!(f, "{inst:?}"),
             Op::StackMov => write!(f, "MOV R1, c[0x0][0x28]"),
             Op::Stack => write!(f, "IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]"),
+            Op::ParamWord(d, off) => write!(
+                f,
+                "IMAD.MOV.U32 R{d}, RZ, RZ, c[0x0][{:#x}]",
+                u32::from(off) + 0x160
+            ),
             Op::Descriptor => write!(f, "ULDC.64 UR4, c[0x0][0x118]"),
             Op::Special(d, n) => write!(f, "S2R R{d}, SR_{n}"),
             Op::Lea(d, s, false, k, p) => write!(f, "LEA R{d}, P{p}, R{s}, c[0x0][0x160], {k:#x}"),
@@ -251,6 +262,10 @@ fn lower_args(name: &str, ops: &[Op], shared: u64, widths: &[u16]) -> Result<Str
         };
         match op {
             Op::Stack | Op::StackMov => written = Some((1, 1, false)),
+            Op::ParamWord(d, off) if offsets.get(&off) == Some(&4) => {
+                writeln!(out, "ld.param.u32 %r{d}, [arg{off}];").unwrap();
+                written = Some((d, 1, true));
+            }
             Op::Descriptor => descriptor = true,
             Op::Special(d, n) => {
                 writeln!(out, "mov.u32 %r{d}, %{};", n.to_ascii_lowercase()).unwrap();
@@ -333,6 +348,10 @@ fn lower_args(name: &str, ops: &[Op], shared: u64, widths: &[u16]) -> Result<Str
                     Or(d, a, b) if ok(a) && ok(b) => Some(d),
                     Convert(d, a) if ok(a) => Some(d),
                     Fma(d, a, b, _) if ok(a) && ok(b) => Some(d),
+                    NotEqual(dst, a, _) if ok(a) && p == 7 => {
+                        read_pred = Some(dst as usize);
+                        None
+                    }
                     Compare(a, _, kind)
                         if ok(a) && p == 7 && (kind != "ge.or.s32" || predicates[0]) =>
                     {
@@ -553,9 +572,15 @@ mod banks;
 #[path = "listing.rs"]
 mod listing;
 fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, String> {
+    let dump = disassemble(path, Some(name))?;
+    lower_listing(bytes, name, &dump)
+}
+
+fn lower_listing(bytes: &[u8], name: &str, text: &str) -> Result<String, String> {
     let elf = object::File::parse(bytes).map_err(|e| e.to_string())?;
-    if !is_sm80(bytes) || bytes.get(16..20) != Some(&[2, 0, 190, 0]) {
-        return Err("expected SM80 cubin".into());
+    // Only the disassembler-backed path can interpret SM86 instructions.
+    if !matches!(sm_version(bytes), Some(80 | 86)) || bytes.get(16..20) != Some(&[2, 0, 190, 0]) {
+        return Err("expected SM80 or SM86 cubin".into());
     }
     let section = |prefix: &str| elf.section_by_name(&format!("{prefix}.{name}"));
     let data = |prefix: &str| {
@@ -565,14 +590,6 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
             .map_err(|e| e.to_string())
     };
     let code = data(".text")?;
-    let dump = super::worker::output(std::process::Command::new("cuobjdump")
-        .args(["-sass", "-fun", name])
-        .arg(path))
-        .map_err(|e| e.to_string())?;
-    if !dump.status.success() {
-        return Err(format!("cuobjdump {}: {}", dump.status, String::from_utf8_lossy(&dump.stderr).chars().take(320).collect::<String>()));
-    }
-    let text = std::str::from_utf8(&dump.stdout).map_err(|e| e.to_string())?;
     let smem = section(".nv.shared").map(|s| s.size());
     let banks = if text.contains("c[0x3]")
         || text.contains("c[0x4]")
@@ -614,7 +631,8 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
                 continue;
             }
             let index = u32::from_le_bytes(record[12..].try_into().unwrap());
-            let symbol = elf.symbol_by_index(object::SymbolIndex(index as usize))
+            let symbol = elf
+                .symbol_by_index(object::SymbolIndex(index as usize))
                 .map_err(|e| e.to_string())?;
             if symbol.name().ok() == Some("__assertfail") {
                 assertions.push(u64::from_le_bytes(record[..8].try_into().unwrap()));
@@ -634,17 +652,82 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
     )
 }
 
-pub(super) fn recover(bytes: &[u8], path: &std::ffi::OsStr, key: Option<&str>) -> Result<String, String> {
+pub(super) fn recover(
+    bytes: &[u8],
+    path: &std::ffi::OsStr,
+    key: Option<&str>,
+) -> Result<String, String> {
     match (selected(bytes, true, key), key) {
         (Err(_), Some(name)) => extended(bytes, path, name),
         (result, _) => result,
     }
 }
 
+fn disassemble(path: &std::ffi::OsStr, name: Option<&str>) -> Result<String, String> {
+    let mut cmd = std::process::Command::new("cuobjdump");
+    cmd.arg("-sass");
+    if let Some(name) = name {
+        cmd.args(["-fun", name]);
+    }
+    let dump = super::worker::output(cmd.arg(path)).map_err(|e| e.to_string())?;
+    if !dump.status.success() {
+        return Err(format!("cuobjdump {}: {}", dump.status,
+            String::from_utf8_lossy(&dump.stderr).chars().take(320).collect::<String>()));
+    }
+    String::from_utf8(dump.stdout).map_err(|e| e.to_string())
+}
+
+// Keep module-level declarations unique when recovering multiple entry
+// points. ptxas validates conflicting declarations before the worker loads it.
+pub(super) fn recover_set<'a>(
+    bytes: &[u8], path: &std::ffi::OsStr, names: impl IntoIterator<Item=&'a str>,
+) -> Result<String, String> {
+    let mut declarations = std::collections::BTreeSet::new();
+    let mut body = String::new();
+    const HEADER: &str = ".version 7.1\n.target sm_80\n.address_size 64\n";
+    let names: Vec<_> = names.into_iter().collect();
+    let mut functions = std::collections::BTreeMap::new();
+    let dump;
+    if names.len() > 16 {
+        dump = disassemble(path, None)?;
+        for part in dump.split("Function : ").skip(1) {
+            let (name, listing) = part.split_once('\n').ok_or("missing function body")?;
+            if functions.insert(name.trim(), listing).is_some() {
+                return Err("duplicate function listing".into());
+            }
+        }
+    }
+    for name in names {
+        let text = if functions.is_empty() {
+            extended(bytes, path, name)?
+        } else {
+            lower_listing(bytes, name, functions.get(name).ok_or("missing function listing")?)?
+        };
+        let (decl, entry) = text.strip_prefix(HEADER).ok_or("entry header")?
+            .split_once(".visible .entry ").ok_or("entry missing")?;
+        if !entry.starts_with(&format!("{name}(")) || entry.contains(".visible .entry ") {
+            return Err("entry mismatch".into());
+        }
+        for line in decl.lines().filter(|l| !l.trim().is_empty()) {
+            if !line.ends_with(';') { return Err("multiline module declaration".into()); }
+            declarations.insert(line.to_owned());
+        }
+        body.push_str(".visible .entry ");
+        body.push_str(entry);
+        body.push('\n');
+        if body.len() > 128 << 20 { return Err("module too large".into()); }
+    }
+    if body.is_empty() { return Err("empty module".into()); }
+    let mut module = HEADER.to_owned();
+    for decl in declarations { writeln!(module, "{decl}").unwrap(); }
+    module.push_str(&body);
+    Ok(module)
+}
+
 pub fn cli() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !(2..=3).contains(&args.len()) || (args[0] != "--sass" && args[0] != "--ptx") {
-        return Err("usage: rcd-het [--sass|--ptx FILE.cubin [KERNEL]]".into());
+    if args.len() < 2 || !(args[0] == "--ptx" || (args[0] == "--sass" && args.len() <= 3)) {
+        return Err("usage: rcd-het --sass FILE.cubin [KERNEL] | --ptx FILE.cubin [KERNEL ...]".into());
     }
     let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
     let key = args
@@ -652,7 +735,15 @@ pub fn cli() -> Result<(), String> {
         .map(|s| s.to_str().ok_or("non-UTF8 kernel name"))
         .transpose()?;
     let ptx = args[0] == "--ptx";
-    let result = if ptx { recover(&bytes, &args[1], key)? } else { selected(&bytes, false, key)? };
+    let result = if args.len() > 3 {
+        let names = args[2..].iter().map(|v| v.to_str().ok_or("non-UTF8 kernel name"))
+            .collect::<Result<Vec<_>, _>>()?;
+        recover_set(&bytes, &args[1], names)?
+    } else if ptx {
+        recover(&bytes, &args[1], key)?
+    } else {
+        selected(&bytes, false, key)?
+    };
     print!("{result}");
     Ok(())
 }
@@ -766,6 +857,32 @@ mod tests {
     }
 
     #[test]
+    fn isetp_ne_destination() {
+        let mut word = [0x0c, 0x78, 0, 0, 1, 0, 0, 0, 0x70, 0x52, 0xf0, 3, 0, 0xe2, 15, 0];
+        for dst in 0..7 {
+            word[10] = 0xf0 | dst << 1;
+            assert_eq!(decode(&word), Some(Op::Extra(alu::Inst(7, alu::Extra::NotEqual(dst, 0, 1)))));
+        }
+        word[10] = 0xfe;
+        assert_eq!(decode(&word), None);
+    }
+
+    #[test]
+    fn imad_argument_word() {
+        let mut word = [
+            0x24, 0x76, 0, 0xff, 0, 0x85, 3, 0, 0xff, 0, 0x8e, 7, 0, 0xe2, 0xf, 0,
+        ];
+        assert_eq!(decode(&word), Some(Op::ParamWord(0, 0xcb4)));
+        word[4] = 1;
+        assert_eq!(decode(&word), None);
+        let ops = [Op::ParamWord(3, 8), Op::Exit];
+        assert!(lower_args("arg", &ops, 0, &[8, 4])
+            .unwrap()
+            .contains("ld.param.u32 %r3, [arg8]"));
+        assert!(lower_args("arg", &ops, 0, &[8]).is_err());
+    }
+
+    #[test]
     fn reject_conditional_use_before_definition() {
         use alu::{Extra::*, Inst};
         use Op::*;
@@ -780,6 +897,10 @@ mod golden;
 
 // CUDA 13 ELF ABI 8 moves the SM field up one byte.
 pub(super) fn is_sm80(bytes: &[u8]) -> bool {
+    sm_version(bytes) == Some(80)
+}
+
+pub(super) fn sm_version(bytes: &[u8]) -> Option<u8> {
     let idx = if bytes.get(8) == Some(&8) { 49 } else { 48 };
-    bytes.get(idx) == Some(&80)
+    bytes.get(idx).copied()
 }

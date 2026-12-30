@@ -111,8 +111,10 @@ fn extract(r: &Record, root: &Path) -> Result<Vec<u8>> {
     } else {
         ("cubin", "-xelf")
     };
-    let dir = root.join(ext);
-    fs::create_dir(&dir)?;
+    // cuobjdump can return success after a short write on a full tmpfs.
+    // Release the archive and extracted file before staging the next image.
+    let scratch = tempfile::tempdir_in(root)?;
+    let dir = scratch.path();
     let mut f = fs::File::create(dir.join("module.fatbin"))?;
     f.write_all(HEADER)?;
     f.write_all(&(r.raw.len() as u64).to_le_bytes())?;
@@ -120,7 +122,7 @@ fn extract(r: &Record, root: &Path) -> Result<Vec<u8>> {
     drop(f);
     tool(
         Command::new("cuobjdump")
-            .current_dir(&dir)
+            .current_dir(dir)
             .args([flag, "all", "module.fatbin"]),
     )?;
     let mut paths = vec![];
@@ -187,6 +189,31 @@ fn mask_ballots(ptx: &str) -> std::borrow::Cow<'_, str> {
 
 fn prepare_ptx(ptx: &str) -> String {
     let mut code = half_eq(ptx);
+    // RAFT emits single-register tuples for scalar shared transfers. ZLUDA
+    // accepts the scalar spelling. Keep vector operands and other braces intact.
+    if code.contains("{%") && code.contains(".shared.f32") {
+        code = Regex::new(
+            r"(?m)^([ \t]*(?:@!?%[\w$]+[ \t]+)?(?:ld\.shared\.f32[ \t]+|st\.shared\.f32[ \t]+\[[^\]\r\n]+\],[ \t]*))\{(%[\w$]+)\}",
+        )
+        .unwrap()
+        .replace_all(&code, "$1$2")
+        .into_owned();
+    }
+    // Missing PTX operations can cause ZLUDA to omit the entire CSR kernel.
+    // Reuse the destination so these expansions need no extra registers.
+    if code.contains("bfind.u32") {
+        // 31 - clz(0) wraps to the required 0xffffffff sentinel.
+        code = Regex::new(r"(?m)^[ \t]*(@!?%[\w$]+[ \t]+)?bfind\.u32[ \t]+(%[\w$]+)[ \t]*,[ \t]*(%[\w$]+)[ \t]*;")
+            .unwrap()
+            .replace_all(&code, "${1}clz.b32 $2, $3;\n${1}sub.u32 $2, 31, $2;")
+            .into_owned();
+    }
+    if code.contains("%lanemask_gt") {
+        code = Regex::new(r"(?m)^[ \t]*(@!?%[\w$]+[ \t]+)?mov\.u32[ \t]+(%[\w$]+)[ \t]*,[ \t]*%lanemask_gt[ \t]*;")
+            .unwrap()
+            .replace_all(&code, "${1}mov.u32 $2, %laneid;\n${1}shl.b32 $2, 0xfffffffe, $2;")
+            .into_owned();
+    }
     // ZLUDA rejects an entire CUB module for this advisory cache hint.
     // Do not touch prefetchu, cp.async, or loads with cache qualifiers.
     if code.contains("prefetch.global.L2") {
@@ -332,6 +359,15 @@ fn scoped_ptx(ptx: &str, name: &str) -> Result<String> {
     Ok(out)
 }
 
+fn cubin_entries(symbols: &str) -> Names {
+    // CUDA 12.8 prints STO_ENTRY, newer cuobjdump releases print ENTRY.
+    Regex::new(r"\b(?:STO_)?ENTRY[ \t]+([\w$]+)")
+        .unwrap()
+        .captures_iter(symbols)
+        .map(|c| c[1].to_owned())
+        .collect()
+}
+
 fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
     let mut required = Names::new();
     let src = root.join("input.cubin");
@@ -339,38 +375,42 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
     let mut bytes = blob;
     if blob.starts_with(&HEADER[..4]) {
         let table = records(blob)?;
+        let ptx_record = table
+            .iter()
+            .filter(|r| r.ptx)
+            .max_by_key(|r| (r.sm == 80, r.sm));
+        let ptx_data = ptx_record
+            .map(|r| -> Result<_> {
+                let text = String::from_utf8(extract(r, root)?)?;
+                let names = entries(&text);
+                Ok((r.sm, text, names))
+            })
+            .transpose()?;
+        // Scoped experimental loads only need the requested PTX entry.
+        // An unrelated CUBIN may use an ELF version rejected by cuobjdump.
+        if let (Some(name), Some((sm, text, names))) = (kernel, &ptx_data) {
+            if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() && names.contains(name) {
+                eprintln!("[rcd] scoped PTX sm_{sm}");
+                return Ok(prepare_ptx(&scoped_ptx(text, name)?));
+            }
+        }
         let cubin = table.iter().find(|r| !r.ptx);
         if let Some(r) = cubin {
             extracted = extract(r, root)?;
             bytes = &extracted;
             fs::write(&src, bytes)?;
             let syms = tool(Command::new("cuobjdump").arg("-symbols").arg(&src))?;
-            required = Regex::new(r"\bENTRY[ \t]+([\w$]+)")?
-                .captures_iter(std::str::from_utf8(&syms)?)
-                .map(|c| c[1].to_owned())
-                .collect();
+            required = cubin_entries(std::str::from_utf8(&syms)?);
             if required.is_empty() {
                 return Err("No kernel symbols in SM80 image".into());
             }
         }
-        if let Some(r) = table
-            .iter()
-            .filter(|r| r.ptx)
-            .max_by_key(|r| (r.sm == 80, r.sm))
-        {
-            let ptx = String::from_utf8(extract(r, root)?)?;
-            let names = entries(&ptx);
+        if let Some((sm, ptx, names)) = ptx_data {
             if !names.is_empty()
-                && (required.is_subset(&names)
-                    || (kernel.is_some() && std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some()))
+                && required.is_subset(&names)
                 && kernel.is_none_or(|k| names.contains(k))
             {
-                eprintln!("[rcd] Fatbin -> PTX sm_{}", r.sm);
-                if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
-                    if let Some(name) = kernel {
-                        return Ok(prepare_ptx(&scoped_ptx(&ptx, name)?));
-                    }
-                }
+                eprintln!("[rcd] Fatbin -> PTX sm_{sm}");
                 return Ok(prepare_ptx(&ptx));
             }
             if !names.is_subset(&required) {
@@ -384,14 +424,57 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
     } else {
         fs::write(&src, bytes)?;
     }
-    if let Some(k) = kernel {
+    let scoped = !blob.starts_with(&HEADER[..4]) && super::native::sm_version(bytes) == Some(86);
+    if scoped {
+        for name in kernel.ok_or("missing SM86 selection")?.split(',') {
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || required.len() >= 16 || !required.insert(name.to_owned()) {
+                return Err("invalid SM86 entry selection".into());
+            }
+        }
+    } else if let Some(k) = kernel {
         if !required.is_empty() && !required.contains(k) {
             return Err("Requested entry absent from SM80 image".into());
         }
         required = Names::from([k.to_owned()]);
         eprintln!("[rcd] selected {k}");
     }
-    let data = super::native::recover(bytes, src.as_os_str(), kernel)?;
+    // NVRTC loads a complete CUBIN without a requested symbol. For a single
+    // text section, the selected-entry decoder still covers the whole image.
+    let single = if kernel.is_none() && !blob.starts_with(&HEADER[..4]) {
+        use object::{Object, ObjectSection};
+        let elf = object::File::parse(bytes)?;
+        let mut names = elf.sections().filter_map(|s| {
+            s.name().ok()?.strip_prefix(".text.").map(str::to_owned)
+        });
+        names.next().filter(|name| !name.is_empty() && names.next().is_none())
+    } else {
+        None
+    };
+    let multi = std::env::var_os("RCD_MULTI_CUBIN").is_some();
+    let data = if scoped {
+        eprintln!("[rcd] SM86 CUBIN ({} selected entries)", required.len());
+        super::native::recover_set(bytes, src.as_os_str(), required.iter().map(String::as_str))?
+    } else {
+        match super::native::recover(bytes, src.as_os_str(), kernel.or(single.as_deref())) {
+            Err(_) if multi && kernel.is_none() && !required.is_empty() => {
+                eprintln!("[rcd] disassembling {} entries", required.len());
+                super::native::recover_set(bytes, src.as_os_str(), required.iter().map(String::as_str))?
+            }
+            result => result?,
+        }
+    };
+    // The provider has dense virtual compute-unit IDs, but lacks %nsmid.
+    // Only fold the generated SM-count operand, never a physical %smid.
+    let data = if multi && data.contains(", %nsmid;") {
+        let count = std::env::var("RCD_SM_COUNT")?.parse::<u32>()?;
+        if count == 0 || data.contains("%smid") {
+            return Err("unsupported SM index mapping".into());
+        }
+        data.replace(", %nsmid;", &format!(", {count};"))
+    } else {
+        data
+    };
     if !required.is_subset(&entries(&data)) {
         return Err("Incomplete Rust PTX".into());
     }
@@ -400,10 +483,20 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
     tool(
         Command::new("ptxas")
             .arg("-arch=sm_80")
+            .args(multi.then_some("-O0"))
             .arg(candidate)
             .arg("-o")
             .arg(root.join("check.cubin")),
-    )?;
+    ).inspect_err(|err| {
+        let text = err.to_string();
+        if let Some((_, rest)) = text.split_once(", line ") {
+            if let Ok(line) = rest.split(';').next().unwrap_or("").parse::<usize>() {
+                for (i, op) in data.lines().enumerate().skip(line.saturating_sub(4)).take(6) {
+                    eprintln!("[rcd] PTX {}: {:.180}", i + 1, op);
+                }
+            }
+        }
+    })?;
     eprintln!("[rcd] lift rust");
     Ok(data)
 }
@@ -524,14 +617,24 @@ fn run() -> Result<()> {
     drop(input);
     let version = bounded(Path::new("/hook/version"))?;
     let key = kernel.as_deref();
+    let texture = std::env::var_os("RCD_SOFT_TEXTURE").is_some();
     let data = cached(
         Path::new("/rcdcache"),
         &[
             &version,
-            if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
-                b"scope4"
+            if super::native::sm_version(&blob) == Some(86) {
+                b"sm86-ret1"
+            } else if std::env::var_os("RCD_MULTI_CUBIN").is_some() {
+                b"multi2"
             } else {
-                b"base3"
+                b""
+            },
+            std::env::var("RCD_SM_COUNT").unwrap_or_default().as_bytes(),
+            if texture { b"texture2" } else { b"" },
+            if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
+                b"scope5"
+            } else {
+                b"base4"
             },
             key.unwrap_or("").as_bytes(),
             spec.as_bytes(),
@@ -543,7 +646,8 @@ fn run() -> Result<()> {
             for var in ["TMPDIR", "TMP", "TEMP", "HOME"] {
                 std::env::set_var(var, root);
             }
-            translate(&blob, root, key)
+            let ptx = translate(&blob, root, key)?;
+            if texture { crate::texture::lower(&ptx) } else { Ok(ptx) }
         },
     )?;
     // The parent retains the original descriptor across posix_spawn.
@@ -557,6 +661,33 @@ pub fn cli() -> std::result::Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scalar_shared_tuples_preserve_vectors_and_guards() {
+        let src = "@!%p ld.shared.f32 {%f1}, [%rd1];\nst.shared.f32 [%rd1+4], {%f1};";
+        let scalar = "@!%p ld.shared.f32 %f1, [%rd1];\nst.shared.f32 [%rd1+4], %f1;";
+        assert_eq!(prepare_ptx(src), scalar);
+        let other = "ld.shared.v2.f32 {%f1,%f2}, [%rd1];\nst.shared.f32 [%rd1], {%f1,%f2};\nmov.b32 %r, {%h1,%h2};";
+        assert_eq!(prepare_ptx(other), other);
+    }
+
+    #[test]
+    fn cubin_entry_spellings() {
+        let symbols = "STT_FUNC STB_GLOBAL STO_ENTRY  legacy\nSTT_FUNC STB_GLOBAL ENTRY\tnewer\nSTT_FUNC STB_WEAK STV_DEFAULT helper\nNOT_ENTRY ignored";
+        assert_eq!(
+            cubin_entries(symbols),
+            Names::from(["legacy".into(), "newer".into()])
+        );
+    }
+
+    #[test]
+    fn csr_bit_operations_preserve_guards_and_aliases() {
+        let input = "@!%p bfind.u32 %r1, %r1;\nmov.u32 %r2, %lanemask_gt;";
+        assert_eq!(
+            super::prepare_ptx(input),
+            "@!%p clz.b32 %r1, %r1;\n@!%p sub.u32 %r1, 31, %r1;\nmov.u32 %r2, %laneid;\nshl.b32 %r2, 0xfffffffe, %r2;"
+        );
+    }
+
     use super::*;
     #[test]
     fn omit_cub_l2_hint_only() {

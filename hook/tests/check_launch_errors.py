@@ -13,6 +13,18 @@ api = c.CDLL(None)
 assert api.cudaFuncSetAttribute(None, 8, 49152) == 0
 assert api.cudaFuncSetAttribute(None, 8, -1) == 1
 sync_result = c.c_int.in_dll(api, "sync_result")
+seen_stream = c.c_void_p.in_dll(api, "seen_stream")
+seen_event = c.c_void_p.in_dll(api, "seen_event")
+api.cudaStreamQuery_ptsz.argtypes = [c.c_void_p]
+api.cudaEventRecord_ptsz.argtypes = [c.c_void_p, c.c_void_p]
+for stream in (None, 1, 2, 0x123456789):
+    sync_result.value = 600
+    assert api.cudaStreamQuery_ptsz(stream) == 600
+    assert seen_stream.value == (stream or 2)
+    sync_result.value = 400
+    assert api.cudaEventRecord_ptsz(123, stream) == 400
+    assert seen_stream.value == (stream or 2) and seen_event.value == 123
+sync_result.value = 0
 api.cudaLaunchKernel.argtypes = [
     c.c_void_p, Dim3, Dim3, c.c_void_p, c.c_size_t, c.c_void_p
 ]
