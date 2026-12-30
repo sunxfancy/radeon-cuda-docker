@@ -8,6 +8,7 @@ mod ptx_recovery;
 
 mod native;
 mod worker;
+mod texture;
 
 fn main() {
     if std::env::args_os().len() > 1 {

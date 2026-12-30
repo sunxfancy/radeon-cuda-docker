@@ -4,6 +4,7 @@
 #include <cuda.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include "redirect.h"
 
@@ -171,8 +172,151 @@ CUresult cuMemAdvise_v2(CUdeviceptr ptr,size_t n,CUmem_advise advice,CUmemLocati
     return advise(ptr,n,advice,device);
 }
 
+// Opt-in for single-source clients that pass the output directly to
+// cuModuleLoadData. The result is PTX, not a portable CUBIN. The provider
+// performs the JIT at module load. No device libraries or external linking.
+struct single_ptx { char *text; size_t size; int complete; };
+static int single_ptx_enabled(void){
+    const char *s=getenv("RCD_SINGLE_PTX");
+    return s && !strcmp(s,"1");
+}
+CUresult cuLinkCreate_v2(unsigned count,CUjit_option *opts,void **values,CUlinkState *out){
+    KEEP(cuLinkCreate_v2,(count,opts,values,out));
+    if(!single_ptx_enabled())return CUDA_ERROR_NOT_SUPPORTED;
+    if(!out || (count && (!opts || !values)))return CUDA_ERROR_INVALID_VALUE;
+    for(unsigned i=0;i<count;i++){
+        switch(opts[i]){
+        case CU_JIT_INFO_LOG_BUFFER: case CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES:
+        case CU_JIT_ERROR_LOG_BUFFER: case CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES:
+        case CU_JIT_LOG_VERBOSE: case CU_JIT_TARGET_FROM_CUCONTEXT: case CU_JIT_TARGET:
+            break;
+        default:return CUDA_ERROR_NOT_SUPPORTED;
+        }
+    }
+    *out=(CUlinkState)calloc(1,sizeof(struct single_ptx));
+    return *out?CUDA_SUCCESS:CUDA_ERROR_OUT_OF_MEMORY;
+}
+CUresult cuLinkAddData_v2(CUlinkState state,CUjitInputType type,void *data,size_t size,
+                          const char *name,unsigned count,CUjit_option *opts,void **values){
+    KEEP(cuLinkAddData_v2,(state,type,data,size,name,count,opts,values));
+    if(!single_ptx_enabled() || type!=CU_JIT_INPUT_PTX || count)return CUDA_ERROR_NOT_SUPPORTED;
+    if(!state || !data || !size || size>(128u<<20))return CUDA_ERROR_INVALID_VALUE;
+    struct single_ptx *s=(void*)state;
+    if(s->text)return CUDA_ERROR_NOT_SUPPORTED;
+    if(!((char*)data)[size-1])--size;
+    if(memchr(data,0,size) || !memmem(data,size,".version",8) ||
+       !memmem(data,size,".entry",6))return CUDA_ERROR_INVALID_PTX;
+    char *p=malloc(size+2);
+    if(!p)return CUDA_ERROR_OUT_OF_MEMORY;
+    memcpy(p,data,size);
+    p[size]=0;
+    // A single NVVM compilation unit has no other common definitions to merge.
+    char *env=strstr(p,"\n.common .global .align 8 .u64 _ZN08NumbaEnv");
+    if(env){
+        memmove(env+9,env+8,size-(size_t)(env-p)-7);
+        memcpy(env+1,".visible",8);
+        size++;
+    }
+    s->text=p;
+    s->size=size+1;
+    return CUDA_SUCCESS;
+}
+CUresult cuLinkComplete(CUlinkState state,void **image,size_t *size){
+    KEEP(cuLinkComplete,(state,image,size));
+    if(!single_ptx_enabled())return CUDA_ERROR_NOT_SUPPORTED;
+    struct single_ptx *s=(void*)state;
+    if(!s || !s->text || s->complete || !image)return CUDA_ERROR_INVALID_VALUE;
+    *image=s->text;
+    if(size)*size=s->size;
+    s->complete=1;
+    return CUDA_SUCCESS;
+}
+CUresult cuLinkDestroy(CUlinkState state){
+    KEEP(cuLinkDestroy,(state));
+    if(!single_ptx_enabled())return CUDA_ERROR_NOT_SUPPORTED;
+    struct single_ptx *s=(void*)state;
+    if(!s)return CUDA_ERROR_INVALID_VALUE;
+    free(s->text);
+    free(s);
+    return CUDA_SUCCESS;
+}
+#ifdef RCD_SM90_PROBE
+struct stream_owner { CUstream stream; CUcontext ctx; struct stream_owner *next; };
+static struct stream_owner *owners;
+static pthread_mutex_t owner_lock=PTHREAD_MUTEX_INITIALIZER;
+static int track_streams(void){
+    const char *v=getenv("RCD_STREAM_CONTEXT");
+    return v && !strcmp(v,"1") && stub801(dlsym(RTLD_NEXT,"cuStreamGetCtx"));
+}
+static CUresult create_owned(CUstream *s,unsigned flags,int priority,int use_priority){
+    __typeof__(&cuStreamCreate) create=dlsym(RTLD_NEXT,"cuStreamCreate");
+    __typeof__(&cuStreamCreateWithPriority) prio=dlsym(RTLD_NEXT,"cuStreamCreateWithPriority");
+    if(use_priority?!prio:!create)return CUDA_ERROR_NOT_SUPPORTED;
+    struct stream_owner *o=NULL;
+    if(track_streams() && s){
+        o=calloc(1,sizeof(*o));
+        if(!o)return CUDA_ERROR_OUT_OF_MEMORY;
+        CUresult r=cuCtxGetCurrent(&o->ctx);
+        if(r || !o->ctx){free(o);return r?r:CUDA_ERROR_INVALID_CONTEXT;}
+    }
+    CUresult r=use_priority?prio(s,flags,priority):create(s,flags);
+    if(!o || r){free(o);return r;}
+    o->stream=*s;
+    pthread_mutex_lock(&owner_lock);
+    o->next=owners;owners=o;
+    pthread_mutex_unlock(&owner_lock);
+    return CUDA_SUCCESS;
+}
+CUresult cuStreamCreate(CUstream *s,unsigned f){return create_owned(s,f,0,0);}
+CUresult cuStreamCreateWithPriority(CUstream *s,unsigned f,int p){return create_owned(s,f,p,1);}
+CUresult cuStreamDestroy_v2(CUstream s){
+    __typeof__(&cuStreamDestroy_v2) destroy=dlsym(RTLD_NEXT,"cuStreamDestroy_v2");
+    if(!destroy)return CUDA_ERROR_NOT_SUPPORTED;
+    if(!track_streams())return destroy(s);
+    pthread_mutex_lock(&owner_lock);
+    struct stream_owner **link=&owners;
+    while(*link && (*link)->stream!=s)link=&(*link)->next;
+    struct stream_owner *o=*link;
+    if(o)*link=o->next;
+    pthread_mutex_unlock(&owner_lock);
+    CUresult r=destroy(s);
+    if(r && o){
+        pthread_mutex_lock(&owner_lock);
+        o->next=owners;owners=o;
+        pthread_mutex_unlock(&owner_lock);
+    }else free(o);
+    return r;
+}
+CUresult cuStreamGetCtx(CUstream s,CUcontext *ctx){
+    KEEP(cuStreamGetCtx,(s,ctx));
+    if(!track_streams())return CUDA_ERROR_NOT_SUPPORTED;
+    if(!ctx)return CUDA_ERROR_INVALID_VALUE;
+    if(!s || s==CU_STREAM_LEGACY || s==CU_STREAM_PER_THREAD)return cuCtxGetCurrent(ctx);
+    pthread_mutex_lock(&owner_lock);
+    struct stream_owner *o=owners;
+    while(o && o->stream!=s)o=o->next;
+    CUresult r=o?CUDA_SUCCESS:CUDA_ERROR_INVALID_HANDLE;
+    if(o)*ctx=o->ctx;
+    pthread_mutex_unlock(&owner_lock);
+    return r;
+}
+#endif
 void common_redirect(const char *name,void **p,int version,uint64_t flags){
+#ifdef RCD_SM90_PROBE
+    if(name && p && *p && !flags && version<=12080 && track_streams()){
+        if(version>=2000 && !strcmp(name,"cuStreamCreate"))*p=(void*)cuStreamCreate;
+        if(version>=5050 && !strcmp(name,"cuStreamCreateWithPriority"))*p=(void*)cuStreamCreateWithPriority;
+        if(version>=4000 && !strcmp(name,"cuStreamDestroy"))*p=(void*)cuStreamDestroy_v2;
+        if(version>=9020 && !strcmp(name,"cuStreamGetCtx"))*p=(void*)cuStreamGetCtx;
+    }
+#endif
     if(!name || !p || version>12080 || flags>2 || !stub801(*p))return;
+    if(single_ptx_enabled() && version>=5050){
+        if(version>=6050 && !strcmp(name,"cuLinkCreate")){*p=(void*)cuLinkCreate_v2;return;}
+        if(version>=6050 && !strcmp(name,"cuLinkAddData")){*p=(void*)cuLinkAddData_v2;return;}
+        if(!strcmp(name,"cuLinkComplete")){*p=(void*)cuLinkComplete;return;}
+        if(!strcmp(name,"cuLinkDestroy")){*p=(void*)cuLinkDestroy;return;}
+    }
     if(!strcmp(name,"cuGetErrorName")){*p=(void*)cuGetErrorName;return;}
     if(!strcmp(name,"cuOccupancyMaxActiveBlocksPerMultiprocessor")){
         *p=(void*)cuOccupancyMaxActiveBlocksPerMultiprocessor;return;

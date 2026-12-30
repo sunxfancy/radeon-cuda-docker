@@ -2,6 +2,49 @@
 
 [中文](README.cn.md)
 
+### Five application checks
+
+Use the same staged worker, driver build and volumes as the math checks below,
+plus cuDNN headers for the graph target and the `rcd-dnn-721` volume.
+Put the [bus photo](https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg),
+[ShuffleNet](https://download.pytorch.org/models/shufflenetv2_x0.5-f707e7126e.pth),
+[LR-ASPP](https://download.pytorch.org/models/lraspp_mobilenet_v3_large-d234d4ea.pth)
+and [RAFT](https://download.pytorch.org/models/raft_small_C_T_V2-01064c6d.pth)
+in the assets directory with their original filenames.
+
+```powershell
+wsl -- cmake --build build/hook --target driver sm90 registration blas graph dnn fft
+./tests/integration/pytorch/five_apps.ps1 -HookDir .local/hook -DriverDir build/hook/lib -Assets .local/suite/five
+```
+
+Each case starts a separate offline container with an empty translation cache.
+The checks compare CPU and GPU color clustering, Whisper log-Mel features on
+a generated chirp, classification, segmentation and flow on two shifted crops.
+Only Whisper uses the experimental driver target with `RCD_NVRTC_SM80=1` to
+expose 8.0 for the provider's 8.5 device. This affects the entire test process.
+RAFT selects native PyTorch CUDA grid sampling because the cuDNN sampler is
+unsupported. Use `-Cases flow` to run just that case.
+
+### PyTorch INT4, INT8, CSR and FFT on WSL2
+
+Use a rebuilt worker and matching version in the staged hook directory. The
+example uses an existing WSL CMake build of `hook` with the driver enabled.
+It needs the local `vllm/vllm-openai:v0.6.6` image and the WSL, math and BLAS
+volumes checked by the runner. The hook and driver paths are examples.
+
+```powershell
+wsl -- cmake --build build/hook --target driver registration blas int8 fft
+./tests/integration/pytorch/torch_math.ps1 -HookDir .local/hook -DriverDir build/hook/lib
+```
+
+The runner uses an empty translation cache and checks synchronized GPU results
+against CPU references. INT4 uses the packed PyTorch operator with BF16 inputs.
+CSR uses the image's cuSPARSE. Two optional libraries are preloaded only for
+this test. `int8.so` reads the image's cuBLASLt descriptors and routes the
+single-batch T/N INT8 product with INT32 accumulation to rocBLAS. `fft.so`
+maps single-device FP32/FP64 Xt plans to ZLUDA's typed cuFFT operations.
+Neither adapter changes the default container configuration.
+
 ### CuPy 13.6 on WSL2
 
 Use the staged hook tools and WSL/math volumes described below, including
@@ -35,6 +78,27 @@ real FP32/FP64 dense gesvd on the default stream only. Other imported
 solver methods return NOT_SUPPORTED. Keep this library isolated from
 other applications. Rebuild it when the wheel changes.
 
+### Experimental GPU texture sampling on WSL2
+
+Build the optional `software_texture` target with full CUDA 12.8 runtime
+headers, including `crt/`. Rebuild the SM90 shim and Linux worker together.
+Stage the worker and CUDA tools under `$hook/bin` and unpack the Linux
+Python 3.12 wheels for pycolmap-cuda12 4.2.1 and astra-toolbox 2.6.0
+with their libraries in `$pkg`. The runner uses the local
+`vllm/vllm-openai:v0.6.6` image and WSL runtime and math volumes.
+
+```powershell
+./tests/integration/cuda/texture_apps.ps1 -HookDir $hook -DriverDir $lib -Sm90Dir $sm90 -Packages $pkg -Texture "$lib/texture.so"
+```
+
+Only use this preload in isolated single-device tests with the matching
+worker. It replaces runtime texture handles with GPU descriptors for linear
+32-bit fetches and unnormalized 2D float sampling. It cannot mix with native
+arrays or unmodified texture instructions. SIFT alone sets
+`RCD_SIFT_DEFER_TEXTURE=1` to retain two recently released descriptors
+until eviction or process exit. The tests check an eight-pixel translation,
+projection mass and five SIRT iterations. They do not certify all texture modes.
+
 ### RAPIDS cuDF 24.12 on WSL2
 
 Stage the rebuilt Linux worker in `HookDir/bin` alongside the CUDA tools,
@@ -52,6 +116,21 @@ selection and grouped sums against CPU values. The NVIDIA binding avoids
 Numba's one-argument ctypes call to the two-argument context API. This image
 may warn that the optional Numba codegen version probe failed. The test
 does not exercise Numba JIT. Do not infer support for other joins or types.
+
+For additional application checks, append one row of options to the command
+above. Replace `$blas` with the path to the rebuilt hook's `libcublas.so.12`.
+The runner explicitly loads the ZLUDA provider before Conda can select its
+own cuBLAS. UMAP, PageRank and XGBoost use 192 MiB of container shared memory.
+
+| Options | Check |
+| --- | --- |
+| `-BlasHook $blas` | FP32 vector and matrix operations across three streams and two pointer modes |
+| `-BlasHook $blas -UmapInit spectral` | Finite 48 × 2 embedding and separation of two clusters. Use `random` for the other initialization |
+| `-BlasHook $blas -Workload pagerank` | Three-node directed graph against 200 CPU iterations |
+| `-BlasHook $blas -Workload xgboost` | Three histogram boosting rounds, class labels and CPU prediction probabilities |
+
+Use CUDA 12.8 `cuobjdump` in the staged hook for XGBoost. Version 13.5
+rejected an embedded SM80 image in this build. Cold PTX compilation may take several minutes.
 
 ### vLLM FP16 SiLU on WSL2
 

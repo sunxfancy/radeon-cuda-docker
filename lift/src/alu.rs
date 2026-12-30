@@ -23,6 +23,7 @@ pub(super) enum Extra {
     Convert(u8, u8),
     Literal(u8, u32),
     Compare(u8, u32, &'static str),
+    NotEqual(u8, u8, u32),
     Pred(bool),
     Branch(i32),
     Join(i32),
@@ -91,6 +92,9 @@ pub(super) fn parse(lo: u64, h: u64) -> Option<Op> {
         (0x306, 0x201000) if a == 0 && imm <= 255 => Convert(d, b),
         (0x423, _) if h < 255 => Fma(d, a, c, imm),
         (0x80c, 0x3f06070) if d == 0 => Compare(a, imm, "ge.u32"),
+        (0x80c, _) if d == 0 && h & !0xe0000 == 0x3f05270 && h & 0xe0000 != 0xe0000 => {
+            NotEqual(((h >> 17) & 7) as u8, a, imm)
+        }
         (0x80c, 0x3f24270) if d == 0 => Compare(a, imm, "gt.s32"),
         (0x20c, 0x3f24270) if d == 0 && imm == 255 => Compare(a, 0, "gt.s32"),
         (0x20c, 0x706670) if d == 0 && imm == 255 => Compare(a, 0, "ge.or.s32"),
@@ -168,6 +172,7 @@ Iadd(d,a,b)|Add3(d, a, b, 255) => format!("add.u32 %r{d}, {}, {};", reg(a), reg(
         Literal(d, v) => format!("mov.b32 %r{d}, {v};"),
         Convert(d, a) => format!("cvt.rn.f32.u32 %r{d}, {};", reg(a)),
         Fma(d, a, b, c) => format!("fma.rn.f32 %r{d}, {}, {}, 0f{c:08x};", reg(a), reg(b)),
+        NotEqual(dst, a, k) => format!("setp.ne.s32 %p{dst}, {}, {k:#x};", reg(a)),
         Compare(a, k, "ge.or.s32") => format!("setp.ge.or.s32 %p0, {}, {k}, %p0;", reg(a)),
         Compare(a, k, op) => format!("setp.{op} %p{}, {}, {k};", u8::from(op == "gt.s32"), reg(a)),
         Pred(v) => format!("setp.eq.u32 %p0, 1, {};", u8::from(v)),
@@ -246,6 +251,7 @@ pub(super) fn sass(Inst(p, x): Inst, pc: usize) -> String {
         Fma(d, a, b, c) => format!("FFMA R{d}, R{a}, R{b}, {}", f(c)),
         Compare(a, _, "ge.or.s32") => format!("ISETP.GE.OR P0, PT, R{a}, RZ, P0"),
         Compare(a, k, "ge.u32") => format!("ISETP.GE.U32.AND P0, PT, R{a}, {k:#x}, PT"),
+        NotEqual(dst, a, k) => format!("ISETP.NE.AND P{dst}, PT, R{a}, {k:#x}, PT"),
         Compare(a, k, _) => format!(
             "ISETP.GT.AND P1, PT, R{a}, {}, PT",
             if k == 0 {

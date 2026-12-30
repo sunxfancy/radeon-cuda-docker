@@ -2,6 +2,43 @@
 
 [English](README.md)
 
+### 五项应用验证
+
+使用下文数学测试的翻译器、驱动构建目录和运行时卷，另需 Graph 目标所用的 cuDNN
+头文件和 `rcd-dnn-721` 卷。将[公交车照片](https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg)、
+[ShuffleNet](https://download.pytorch.org/models/shufflenetv2_x0.5-f707e7126e.pth)、
+[LR-ASPP](https://download.pytorch.org/models/lraspp_mobilenet_v3_large-d234d4ea.pth)
+和 [RAFT](https://download.pytorch.org/models/raft_small_C_T_V2-01064c6d.pth)
+权重按原文件名放入素材目录。
+
+```powershell
+wsl -- cmake --build build/hook --target driver sm90 registration blas graph dnn fft
+./tests/integration/pytorch/five_apps.ps1 -HookDir .local/hook -DriverDir build/hook/lib -Assets .local/suite/five
+```
+
+每项使用独立的离线容器和空翻译缓存，对照 CPU 和 GPU 的颜色聚类、合成扫频信号的
+Whisper 对数梅尔特征、图像分类、语义分割和两张平移裁剪图的光流。
+仅 Whisper 使用实验驱动并设置 `RCD_NVRTC_SM80=1`，在该进程中把驱动报告的
+8.5 映射为 8.0。由于 cuDNN 采样器暂不支持该场景，RAFT 的网格采样使用 PyTorch
+原生 CUDA 实现。可加 `-Cases flow` 单独运行光流测试。
+
+### WSL2 上的 PyTorch INT4、INT8、CSR 和 FFT
+
+请重新构建翻译器，并同步更新 Hook 目录中的版本。以下示例使用已在 WSL 中配置并启用
+驱动的 `hook` 构建目录。运行前需要本地镜像 `vllm/vllm-openai:v0.6.6`，以及脚本检查的
+WSL、数学库和 BLAS 卷。请按实际位置填写 Hook 和驱动目录。
+
+```powershell
+wsl -- cmake --build build/hook --target driver registration blas int8 fft
+./tests/integration/pytorch/torch_math.ps1 -HookDir .local/hook -DriverDir build/hook/lib
+```
+
+脚本从空翻译缓存开始，同步 GPU 后逐项对照 CPU 结果。INT4 测试使用 PyTorch 的打包
+权重算子和 BF16 输入，CSR 使用镜像自带的 cuSPARSE。脚本仅在测试容器中预加载两个
+可选库。`int8.so` 读取镜像自带的 cuBLASLt 描述符，将单批次 T/N 布局、INT32 累加的
+INT8 矩阵乘法交给 rocBLAS。`fft.so` 将单设备 FP32 和 FP64 的 Xt 计划映射到 ZLUDA
+提供的对应类型的 cuFFT 接口。两个适配库都不会更改默认容器配置。
+
 ### WSL2 上的 CuPy 13.6
 
 使用下文的 Hook 工具、重新构建的翻译器及 WSL 运行时卷和数学库卷。
@@ -32,6 +69,23 @@ cmake --build .local/drv --target sm90 registration cupy_solver
 适配库只支持默认流上的 FP32、FP64 实数稠密矩阵 gesvd。其他导入的求解方法返回
 NOT_SUPPORTED。请将该库与其他应用隔离，更换 wheel 后重新构建。
 
+### WSL2 上的实验性 GPU 纹理采样
+
+使用包含 `crt/` 的完整 CUDA 12.8 运行时头文件构建可选目标 `software_texture`，
+同步重建 SM90 驱动代理和 Linux 翻译器。将翻译器和 CUDA 工具放在 `$hook/bin`，
+把 pycolmap-cuda12 4.2.1 和 astra-toolbox 2.6.0 的 Linux Python 3.12
+安装包和依赖库解压到 `$pkg`。测试使用本地 `vllm/vllm-openai:v0.6.6`
+镜像及 WSL 运行时卷和数学库卷。
+
+```powershell
+./tests/integration/cuda/texture_apps.ps1 -HookDir $hook -DriverDir $lib -Sm90Dir $sm90 -Packages $pkg -Texture "$lib/texture.so"
+```
+
+仅在单设备隔离测试中配合对应翻译器预加载此模块。它使用 GPU 描述符实现
+32 位线性读取和非归一化二维浮点采样，不能混用原生数组或未转换的纹理指令。
+仅 SIFT 用例设置 `RCD_SIFT_DEFER_TEXTURE=1`，保留最近释放的两个描述符，
+直到被替换或进程退出。测试检查 8 像素平移、投影总量和五轮 SIRT，未覆盖全部纹理模式。
+
 ### WSL2 上的 RAPIDS cuDF 24.12
 
 将重新构建的 Linux 翻译器与 CUDA 工具放入 `HookDir/bin`，准备新版注册 Hook 和
@@ -46,6 +100,20 @@ NOT_SUPPORTED。请将该库与其他应用隔离，更换 wheel 后重新构建
 列算术、求和、排序、布尔过滤和分组求和。使用 NVIDIA 绑定可以避免 Numba 默认 ctypes
 路径以单个参数调用需要两个参数的上下文接口。该镜像可能提示 Numba 代码生成版本探测失败。
 本测试未覆盖 Numba JIT、其他连接方式或其他类型。
+
+要验证其他应用，在上述命令后追加下表任意一行参数。`$blas` 指向重新构建的
+Hook 中的 `libcublas.so.12`。脚本显式预加载 ZLUDA，避免 Conda 优先选用自带的
+cuBLAS。UMAP、PageRank 和 XGBoost 的测试容器使用 192 MiB 共享内存。
+
+| 参数 | 验证内容 |
+| --- | --- |
+| `-BlasHook $blas` | 三种流与两种指针模式下的 FP32 向量和矩阵运算 |
+| `-BlasHook $blas -UmapInit spectral` | 48 × 2 降维结果的有限性与两簇分离情况。改用 `random` 可测随机初始化 |
+| `-BlasHook $blas -Workload pagerank` | 三节点有向图，对照 CPU 迭代 200 次的结果 |
+| `-BlasHook $blas -Workload xgboost` | 直方图算法训练三轮，核对分类标签和 CPU 预测概率 |
+
+XGBoost 用例请在测试 Hook 目录中使用 CUDA 12.8 的 `cuobjdump`。13.5 版无法读取
+这个构建中的一份 SM80 镜像。首次编译 PTX 可能需要几分钟。
 
 ### WSL2 上的 vLLM FP16 SiLU
 
