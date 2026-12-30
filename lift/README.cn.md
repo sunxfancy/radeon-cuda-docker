@@ -1,8 +1,74 @@
-# Rust SM80 lift
+# Rust SM80 / SM90 lift
 
 [English](README.md)
 
 原生 CLI 直接读取小端 SM80 CUBIN。不带参数运行时，保留原有的 hetGPU 文本转 JSON 接口。直接解码器不依赖 Python 或 cuobjdump。如果选定的内核超出该解码器支持的形式，CLI 会运行 cuobjdump -sass -fun，先将每条指令的偏移和两个 64 位字与 CUBIN 核对，再用 Rust 将反汇编列表下降转换为 PTX。使用这种模式时，请将 cuobjdump 和 nvdisasm 放到 PATH 中。驱动兼容层直接启动 `rcd-het --worker`，由它负责 Fatbin 选择、校验、加锁和缓存。它会先调用 ptxas，再将生成的 PTX 返回给驱动 hook。
+
+SM90 使用 `rcd-het --ptx FILE.cubin KERNEL`，需要将 cuobjdump 和 nvdisasm 加入 PATH。
+Fatbin 同时包含 SM80 和 SM90 CUBIN 时优先选择 SM80。
+经校验的反汇编路径支持从 0x210 开始的参数加载，以及通过从 0x208 加载的全局描述符执行 LDG/STG。
+输出目标为 SM80。`--sass` 直接解码仅支持 SM80。
+
+## SM90 GPU 回归测试
+
+[验证脚本](tools/check_hopper.sh) 将 [17 个内核](tests/hopper.cu) 编译为一个 SM90 CUBIN，
+检查实际生成的指令，拦截 `cuModuleLoad` 和 `cuTensorMapEncodeTiled`。Worker 核对反汇编、
+生成 SM80 PTX 并调用 ptxas，再由 ZLUDA 执行。[CPU 参考实现](tests/hopper.cpp)
+对每个内核执行 8 次，每次逐位比对全部 256 个 32 位字，包括不应改动的区域。
+边界检查还会通过只含 SM90 机器码的 Fatbin 再跑一轮。
+
+R9700 实测覆盖整数和浮点运算、循环与分支、多指针参数、含 ReLU 和选择谓词的整数 DPX、
+有限 FP16 最小值与最大值、完整和部分活跃 warp 的选举、整数 warp 归约、全局原子加法，
+以及 STSM x1、x2、x4 的普通与转置布局。选举选择编号最小的活跃线程。
+前向分支不能跳过全局描述符加载。最后一次访问后，若无回跳再次使用描述符，允许复用该寄存器对。
+PTX 头兼容且模块声明无冲突时可以省略内核名。单个不支持的入口可能导致整个模块加载失败。
+
+### Hopper 协作指令
+
+同一脚本还会将 [14 个内核](tests/collective.cu) 编译为 `sm_90a` CUBIN，
+每个内核运行 8 次并与 [CPU 结果](tests/collective.cpp) 比对。加上 SM90 样例和 Fatbin 复测，
+共启动 256 次。测试使用 CUDA 12.8.1 和通过 ZLUDA 接入的 R9700，单独构建两个相关 hook 入口。
+
+- 双向批量复制同步执行，全局无符号 32 位加法使用原子操作。入站复制支持单生产者、
+  单事务屏障、单阶段和奇偶位为零的等待。当前实现不保留异步重叠。
+- Hook 为 32 位元素编码二维张量描述符，要求步长为一、无交错、无 swizzle 和 L2 提升。
+  描述符复制到设备后以指针传入。内部编码与其他驱动生成的描述符及按值传递的网格常量不兼容。
+  越界读取补零，越界写入跳过。
+- 静态 2×1×1 Cluster 包含两个各 32 线程的 CTA。在每对块的偶数块中分阶段执行直线代码，
+  分别保存寄存器和共享内存。启动时保留原始偶数网格。实测两个 Cluster 内的跨 CTA 读取。
+  不支持分支分歧和动态 Cluster 维度。
+- [SW128 多阶段路径](wmma/README.cn.md) 支持按值传入的二维 FP16 描述符、CTA 内屏障、部分预取、配套 gfx1201 后端的完整 32 KiB 预取与 LDS 滚动回填及未命中时的协作搬运。
+- 单个 128 线程 Warp Group 使用无 swizzle 的 K-major 共享内存。FP16、BF16 和有符号 INT8 生成 `mma.sync`，E4M3 和二值 AND-popcount 保留标量路径。见 [R9700 原生 WMMA 与 CUTLASS 测试](wmma/README.cn.md)。
+
+在已配置 ROCm/ZLUDA 运行时卷和 Docker Desktop 集成的 WSL 中，从仓库根目录运行以下命令。
+脚本需要全新容器。
+
+```bash
+cargo build --locked --manifest-path lift/Cargo.toml --target-dir lift/target/linux
+docker run --rm --network none --device /dev/dxg -e HSA_ENABLE_DXG_DETECTION=1 \
+  -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro -v rcd-wsl-721-zluda-caa2cea:/rcd:ro \
+  -v "$PWD:/src:ro" --entrypoint bash nvidia/cuda:12.8.1-devel-ubuntu24.04 \
+  -c 'source /src/benchmarks/env.sh; export PATH=/src/lift/target/linux/debug:$PATH; bash /src/lift/tools/check_hopper.sh'
+```
+
+### Hopper SASS 差异核对
+
+对比 [CUDA Binary Utilities 12.8](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-binary-utilities/index.html)
+表 7（Ampere 和 Ada 合表）与表 8（Hopper）的操作码列，后者多出 36 个名称。
+下列清单仅反映文档差异，不能代表已支持的指令或完整的 SM80 编码差异。
+CUDA 12.8 的 `sm_90` 汇编样例实际生成了 `ELECT`、`STSM.16.M88`、`UCGABAR_ARV`、
+`UCGABAR_WAIT`、`UBLKCP.S.G` 和 `UTMALDG.2D`。FP16 WGMMA 样例需要
+`sm_90a`，生成了 `HGMMA.64x8x16.F32` 和 `WARPGROUP` 指令。
+
+```text
+BGMMA HGMMA IGMMA QGMMA WARPGROUP WARPGROUPSET USETMAXREG
+UTMACCTL UTMACMDFLUSH UTMALDG UTMAPF UTMAREDG UTMASTG
+ACQBULK UBLKCP UBLKPF UBLKRED
+CGAERRBAR UCGABAR_ARV UCGABAR_WAIT REDAS STAS SYNCS FENCE
+ELECT ENDCOLLECTIVE PREEXIT ULEPC
+LDGMC REDG STSM
+VHMNMX VIADD VIADDMNMX VIMNMX VIMNMX3
+```
 
 ## 离线 golden 测试
 

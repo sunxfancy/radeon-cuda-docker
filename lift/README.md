@@ -1,4 +1,4 @@
-# Rust SM80 lift
+# Rust SM80 / SM90 lift
 
 [中文](README.cn.md)
 
@@ -11,6 +11,83 @@ lowering the listing to PTX in Rust. Put cuobjdump and nvdisasm on PATH
 for that mode. The driver shim launches `rcd-het --worker` directly for
 Fatbin selection, validation, locking and caching. It calls ptxas before
 returning generated PTX to the driver hook.
+
+For SM90, run `rcd-het --ptx FILE.cubin KERNEL` with cuobjdump and nvdisasm on PATH.
+The worker prefers SM80 over SM90
+when choosing between CUBINs. The verified listing path handles parameter loads
+starting at 0x210 and LDG/STG through a verified global descriptor at
+0x208. Output targets SM80. Direct `--sass` decoding is SM80-only.
+
+## SM90 GPU regression
+
+[The GPU check](tools/check_hopper.sh) builds [17 kernels](tests/hopper.cu) as one
+SM90 CUBIN, verifies SASS opcode coverage, and interposes `cuModuleLoad` and
+`cuTensorMapEncodeTiled`. The worker checks the listing, emits SM80 PTX and runs
+ptxas. ZLUDA executes the result. The [CPU reference](tests/hopper.cpp) compares
+all 256 words after each of eight launches per kernel, including untouched
+memory. The bounds case also runs from a Fatbin containing only the SM90 image.
+
+The R9700 run covered integer and floating-point loops and branches, pointer
+parameters, packed integer DPX including ReLU and selection predicates,
+finite FP16 min/max, full and partial warp election, integer warp reductions,
+global atomic addition, and normal and transposed STSM x1/x2/x4. Election
+chooses the lowest active lane. A forward branch must not bypass the global descriptor load.
+Its registers can be reused after the last access if no back edge returns to it.
+Omit the kernel name for modules with compatible PTX headers and no conflicting
+module declarations. An unsupported entry can prevent whole-module loading.
+
+### Hopper collectives
+
+The same script assembles [14 additional kernels](tests/collective.cu) for
+`sm_90a` and compares eight launches of each against [CPU results](tests/collective.cpp).
+Together with the SM90 cases and the Fatbin rerun this gives 256 launches.
+The test uses CUDA 12.8.1 and the R9700 via ZLUDA. It builds the two relevant
+hook entry points in isolation.
+
+- The [multi-stage SW128 path](wmma/README.md) supports by-value 2D FP16 maps, CTA-local barriers, partial lookahead, full 32 KiB lookahead with rolling LDS refill on the paired gfx1201 backend and cooperative copies on misses.
+- Bulk copy runs synchronously in both directions. Global unsigned 32-bit add
+  uses atomic operations. The inbound path models one producer, one transaction
+  barrier, one phase and a parity-zero wait. No async overlap is preserved.
+- The hook encodes a device-resident 2D map for 32-bit elements with unit steps,
+  no interleave or swizzle and no L2 promotion. Pass its device pointer. The
+  private encoding is incompatible with maps from another driver and with
+  by-value grid constants. Loads zero-fill and stores skip out-of-bounds elements.
+- A static 2×1×1 cluster with two 32-thread CTAs executes straight-line phases
+  on the even block of each pair, using separate register and shared-memory
+  regions. Launch the original even grid. Tests cover peer reads across
+  two clusters. Divergent phases and dynamic cluster dimensions are unsupported.
+- One 128-thread warpgroup operates on unswizzled K-major shared tiles. FP16, BF16 and signed INT8 emit `mma.sync`. E4M3 and binary AND-popcount retain scalar lowering. See [native WMMA and CUTLASS on R9700](wmma/README.md).
+
+Run from the repository root in WSL with the existing ROCm/ZLUDA runtime
+volume and Docker Desktop integration. The script needs a fresh container.
+
+```bash
+cargo build --locked --manifest-path lift/Cargo.toml --target-dir lift/target/linux
+docker run --rm --network none --device /dev/dxg -e HSA_ENABLE_DXG_DETECTION=1 \
+  -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro -v rcd-wsl-721-zluda-caa2cea:/rcd:ro \
+  -v "$PWD:/src:ro" --entrypoint bash nvidia/cuda:12.8.1-devel-ubuntu24.04 \
+  -c 'source /src/benchmarks/env.sh; export PATH=/src/lift/target/linux/debug:$PATH; bash /src/lift/tools/check_hopper.sh'
+```
+
+### Hopper SASS audit
+
+Comparing the opcode columns in tables 7 (Ampere/Ada combined) and 8 (Hopper)
+of [CUDA Binary Utilities 12.8](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-binary-utilities/index.html)
+gives 36 additional names. This is a documentation delta, not a support list
+or a complete SM80 encoding comparison. CUDA 12.8 assembly probes for
+`sm_90` produced `ELECT`, `STSM.16.M88`, `UCGABAR_ARV`, `UCGABAR_WAIT`,
+`UBLKCP.S.G` and `UTMALDG.2D`. The FP16 WGMMA probe required `sm_90a`
+and produced `HGMMA.64x8x16.F32` and `WARPGROUP` instructions.
+
+```text
+BGMMA HGMMA IGMMA QGMMA WARPGROUP WARPGROUPSET USETMAXREG
+UTMACCTL UTMACMDFLUSH UTMALDG UTMAPF UTMAREDG UTMASTG
+ACQBULK UBLKCP UBLKPF UBLKRED
+CGAERRBAR UCGABAR_ARV UCGABAR_WAIT REDAS STAS SYNCS FENCE
+ELECT ENDCOLLECTIVE PREEXIT ULEPC
+LDGMC REDG STSM
+VHMNMX VIADD VIADDMNMX VIMNMX VIMNMX3
+```
 
 ## Offline golden tests
 

@@ -55,7 +55,8 @@ int rcd_convert(const void *input, int file, char **result, const char *kernel,s
        h.e_ident[EI_DATA]!=ELFDATA2LSB) goto out;
     // SM86 is opt-in and file-scoped. Do not claim to recover every entry
     // of a large application CUBIN or interpret SM86 with the SM80 decoder.
-    if(file && (h.e_flags&255)==86){
+    unsigned sm=(h.e_flags>>(h.e_ident[EI_ABIVERSION]==8 ? 8 : 0))&255;
+    if(file && sm==86){
         const char *path=getenv("RCD_SM86_FILE"),*entries=getenv("RCD_SM86_ENTRIES");
         if(!path || strcmp(path,input) || !entries || !*entries)goto out;
         struct stat image;
@@ -68,7 +69,7 @@ int rcd_convert(const void *input, int file, char **result, const char *kernel,s
         kernel=entries;
         goto translate;
     }
-    if((h.e_flags&255)!=80)goto out;
+    if(sm!=80 && sm!=90)goto out;
     rc=-1;
     if(!h.e_shnum || h.e_shentsize!=sizeof(Elf64_Shdr) || h.e_shoff>LIMIT ||
        h.e_shstrndx>=h.e_shnum) goto out;
@@ -107,7 +108,7 @@ translate: ;
         "--library-path",
         "/rcd/noble","/hook/bin/rcd-het","--worker","--memfd",(char*)kernel,NULL};
     char **argv=access(noble[0],X_OK)==0 ? noble : normal;
-    char *env[]={"PATH=/hook/bin:/usr/bin:/bin","HOME=/tmp","LC_ALL=C.UTF-8",NULL,NULL,NULL,NULL,NULL,NULL};
+    char *env[16]={"PATH=/hook/bin:/usr/bin:/bin","HOME=/tmp","LC_ALL=C.UTF-8"};
     char selection[64]="RCD_SPECIALIZE=";
     if(spec && spec->count){
         for(int i=0;i<spec->count;i++)
@@ -134,6 +135,17 @@ translate: ;
             env[i]=sm_count;
         }
     }
+#ifndef RCD_DEFERRED_TEST
+    int nenv=3;
+    while(env[nenv]) nenv++;
+    if(getenv("RCD_TMA_BANK")) env[nenv++]="RCD_TMA_BANK=1";
+    else if(getenv("RCD_TMA_ROLL") && !strcmp(getenv("RCD_TMA_ROLL"),"1")) env[nenv++]="RCD_TMA_ROLL=1";
+    if(getenv("RCD_TMA_PREFIX")) env[nenv++]="RCD_TMA_PREFIX=1";
+    if(getenv("RCD_TMA_CYCLES")) env[nenv++]="RCD_TMA_CYCLES=1";
+    if(getenv("RCD_TMA_SYNC")) env[nenv++]="RCD_TMA_SYNC=1";
+    if(getenv("RCD_GFX12_SW128") && dlsym(RTLD_DEFAULT,"rcd_gfx12_sw128_v4"))
+        env[nenv++]="RCD_GFX12_SW128=1";
+#endif
     pid_t pid;
     // Inherit only this request's buffer, even during concurrent spawns.
     posix_spawn_file_actions_t actions;
@@ -160,7 +172,7 @@ done:
     close(t);
 out:
     free(buf);close(fd);
-    if(rc<0)fprintf(stderr,"[rcd] failed to recover SM80 CUBIN\n");
+    if(rc<0)fprintf(stderr,"[rcd] failed to recover CUDA CUBIN\n");
     return rc;
 }
 

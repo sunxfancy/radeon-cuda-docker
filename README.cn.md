@@ -39,7 +39,7 @@ flowchart TD
     A[Linux 容器中的 CUDA 应用] --> B[CUDA Driver 和 Runtime 调用]
     B --> C[ZLUDA]
     B --> D[可选的模块与库 Hook]
-    D --> E[内嵌 PTX 或受支持的 SM80 恢复]
+    D --> E[内嵌 PTX 或受支持的 SM80 或 SM90 恢复]
     E --> C
     D --> F[MIOpen 和 rocBLAS]
     C --> G[ROCm]
@@ -49,7 +49,7 @@ flowchart TD
 
 1. **启动容器。** Docker 调用 [Rust OCI Runtime](runtime/src/main.rs)。它向容器开放 AMD GPU 设备，只读挂载兼容库，设置动态库查找路径，然后交给 `runc` 启动应用。
 2. **处理 CUDA 调用。** 容器内的[原生 Hook](hook/README.md) 在动态库边界拦截调用，按功能转发给 ZLUDA、HIP 或对应的 AMD 数学库。比如匹配的 cuDNN 注意力图会交给 AOTriton 执行。
-3. **运行 GPU 内核。** 优先使用镜像自带的 PTX。若只有受支持的 SM80 机器码，[Rust 翻译器](lift/README.cn.md) 尝试从 SASS 恢复 PTX 并缓存结果，再由 ZLUDA 编译到 AMD GPU。
+3. **运行 GPU 内核。** 优先使用镜像自带的 PTX。若只有受支持的 SM80 或 SM90 机器码，[Rust 翻译器](lift/README.cn.md) 尝试从 SASS 恢复 PTX 并缓存结果，再由 ZLUDA 编译到 AMD GPU。
 
 CUDA API 和机器指令的覆盖仍有限。不同框架版本也可能选择不同的计算路径。详见[架构图与调用流程](docs/architecture.cn.md)。
 
