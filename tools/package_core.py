@@ -9,11 +9,11 @@ import zipfile
 from pathlib import Path
 
 
-def pack_core(dist, version, system, core=None):
+def pack_core(dist, version, system, core=None, manifest=None):
     name = f"radeon-cuda-docker-{version}-x86_64-{system}-core"
     out = dist / (name + ".zip")
     with tempfile.TemporaryDirectory() as tmp:
-        if core is None:
+        if core is None and manifest is None:
             core = Path(tmp) / "core"
             subprocess.run(
                 [
@@ -36,6 +36,7 @@ def pack_core(dist, version, system, core=None):
                 "installer/install-radeon-cuda.sh",
                 "installer/install-radeon-cuda.ps1",
                 "installer/install_components.py",
+                "installer/dispatch.py",
                 "tools/rcd_components.py",
                 "tools/packages/archives.py",
                 "tools/packages/components.lock.json",
@@ -45,7 +46,10 @@ def pack_core(dist, version, system, core=None):
             ):
                 z.write(entry, name + "/" + entry)
             z.writestr(name + "/core/platform", system)
-            for group in ("rcd", "hook"):
-                z.write(core / (group + ".tar"), f"{name}/core/{group}.tar")
+            if manifest is not None:
+                z.write(manifest, name + "/core/manifest.json")
+            else:
+                for group in ("rcd", "hook"):
+                    z.write(core / (group + ".tar"), f"{name}/core/{group}.tar")
     with out.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()

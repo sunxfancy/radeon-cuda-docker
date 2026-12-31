@@ -28,6 +28,8 @@ import sys
 import tempfile
 import zipfile
 
+from rcd_components import registry_config
+
 argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
 
 # Check both platform entry points in each shared archive.
@@ -36,10 +38,15 @@ def archive_digest(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 seen = set()
+registry_platforms = set()
+has_manifest = False
 for line in Path('dist/SHA256SUMS').read_text().splitlines():
     digest, name = line.split()
     archive = Path('dist')/name
     assert archive_digest(archive) == digest
+    if name == 'manifest.json':
+        has_manifest = True
+        continue
     if name in ('install-radeon-cuda.sh','install-radeon-cuda.ps1'):
         continue
     with tempfile.TemporaryDirectory() as tmp:
@@ -50,7 +57,16 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
             system = (root/'core/platform').read_text().strip()
             assert system in ('linux','wsl2') and name.endswith(f'-x86_64-{system}-core.zip')
             assert root.name == archive.stem and not (root/'cache').exists()
-            for entry in ('core/rcd.tar','core/hook.tar','installer/install_components.py',
+            if (root/'core/manifest.json').exists():
+                assert (root/'core/manifest.json').read_bytes() == Path('dist/manifest.json').read_bytes()
+                manifest = json.loads((root/'core/manifest.json').read_text())
+                registry_config(manifest, system, root/'tools/packages')
+                assert root.name == f"radeon-cuda-docker-{manifest['version']}-x86_64-{system}-core"
+                assert (root/'installer/dispatch.py').is_file()
+                registry_platforms.add(system)
+            else:
+                assert (root/'core/rcd.tar').stat().st_size and (root/'core/hook.tar').stat().st_size
+            for entry in ('installer/install_components.py',
                           'tools/rcd_components.py','tools/packages/components.lock.json'):
                 assert (root/entry).stat().st_size > 0
             print('Verified',system,name)
@@ -91,4 +107,8 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
                 assert result.returncode and 'Corrupt payload' in result.stderr
                 binary.write_bytes(original)
             print('Verified',system,name)
-assert seen == {('linux','x86_64'), ('wsl2','x86_64')}
+if has_manifest or registry_platforms:
+    assert has_manifest
+    assert registry_platforms == {"linux","wsl2"}
+if seen or not registry_platforms:
+    assert seen == {('linux','x86_64'), ('wsl2','x86_64')}

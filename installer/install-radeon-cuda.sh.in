@@ -10,7 +10,18 @@ case $(uname -sm) in
     'Linux x86_64') arch=x86_64; sha='@SHA256_x86_64@'; parts=@PARTS_x86_64@ ;;
     *) echo 'Expected Linux x86_64' >&2; exit 1 ;;
 esac
-[[ $sha =~ ^[a-f0-9]{64}$ ]] || { echo 'Download install-radeon-cuda.sh from GitHub Releases' >&2; exit 1; }
+if [[ $sha == registry-only ]]; then
+    case "$#" in
+        0) set -- --on-demand ;;
+        2) [[ $1 != --package-path ]] || set -- "$@" --on-demand ;;
+    esac
+    if [[ $* != "--on-demand" && ! ( $# == 3 && ( $1 == --on-demand || $3 == --on-demand ) ) ]]; then
+        echo "This release provides only the component installer." >&2
+        exit 1
+    fi
+else
+    [[ $sha =~ ^[a-f0-9]{64}$ ]] || { echo 'Download install-radeon-cuda.sh from GitHub Releases' >&2; exit 1; }
+fi
 name="radeon-cuda-docker-$version-$arch"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

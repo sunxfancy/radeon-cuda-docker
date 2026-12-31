@@ -56,17 +56,57 @@ def install(root, home, system):
     return install_core(root, home, system, core)
 
 
+def copy_launcher(root, stage):
+    for name in ("archives.py", "components.lock.json", "runtime.lock.json"):
+        (stage / "packages").mkdir(exist_ok=True)
+        shutil.copyfile(root / "tools/packages" / name, stage / "packages" / name)
+    (stage / "packages/__init__.py").touch()
+    shutil.copyfile(root / "tools/rcd_components.py", stage / "run.py")
+
+
 def install_core(root, home, system, core):
     if (core / "platform").read_text().strip() != system:
         raise ValueError(f"Expected a {system} core package")
+    manifest = core / "manifest.json"
+    if manifest.exists():
+        config = rcd.registry_config(
+            json.loads(manifest.read_text()), system, root / "tools/packages"
+        )
+        for group in sorted(rcd.CORE):
+            rcd.ensure(config, group)
+        version = config["version"]
+        releases = home / "releases"
+        releases.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            tmp = Path(tmp)
+            stage = tmp / "release"
+            stage.mkdir()
+            copy_launcher(root, stage)
+            shutil.copyfile(manifest, stage / "manifest.json")
+            (stage / "components.json").write_text(json.dumps(config, indent=2))
+            target = releases / version
+            if target.exists():
+                if any(
+                    not (target / p.relative_to(stage)).is_file()
+                    or digest(p) != digest(target / p.relative_to(stage))
+                    for p in stage.rglob("*")
+                    if p.is_file()
+                ):
+                    raise ValueError(
+                        f"Release {version} already installed with different contents"
+                    )
+            else:
+                stage.rename(target)
+            shutil.copyfile(root / "installer/dispatch.py", tmp / "run.py")
+            (tmp / "components.json").write_text(json.dumps(config, indent=2))
+            (tmp / "components.json").replace(home / "components.json")
+            (tmp / "run.py").replace(home / "run.py")
+        print(f'Installed {version}. Run python "{home / "run.py"}" IMAGE [COMMAND]')
+        return
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as tmp:
         stage = Path(tmp)
-        for name in ("archives.py", "components.lock.json", "runtime.lock.json"):
-            (stage / "packages").mkdir(exist_ok=True)
-            shutil.copyfile(root / "tools/packages" / name, stage / "packages" / name)
-        (stage / "packages/__init__.py").touch()
-        shutil.copyfile(root / "tools/rcd_components.py", stage / "run.py")
+        copy_launcher(root, stage)
         lock = digest(stage / "packages/components.lock.json")
         images = {}
         sources = {}

@@ -18,11 +18,25 @@ bash install-radeon-cuda.sh --on-demand
 python3 ~/.local/share/radeon-cuda/run.py IMAGE /usr/bin/python3 app.py
 ~~~
 
-发布安装器只下载并校验对应平台的核心 ZIP。源码构建后可改用仓库 installer 目录下的同名脚本和相同开关，脚本会使用 .local/components 或从 release payload 准备核心。安装目录默认是 ~/.local/share/radeon-cuda，可在安装和运行时设置相同的 RCD_HOME。这里保留核心 tar，Docker 清理缓存后可以重新导入。升级不会自动删除旧归档和镜像。
+发布安装器校验平台 ZIP。采用镜像分发时，ZIP 只含启动器、清单、锁定文件和文档，安装时还需拉取两个核心镜像。源码构建后可改用仓库 installer 目录下的同名脚本和相同开关，脚本会使用 .local/components 或从 release payload 准备核心。安装目录默认是 ~/.local/share/radeon-cuda，可在安装和运行时设置相同的 RCD_HOME。使用本地 tar 的安装会保留核心归档。镜像版清理缓存后会按原摘要重新拉取。升级不会自动删除旧归档和镜像。
 
-首次需要 BLAS 或 DNN 时自动获取缺失的 ubuntu:24.04 解包镜像，下载并校验对应的锁定归档。DNN 依赖 BLAS。支持绝对路径或镜像 PATH 内的 ELF 程序名，容器禁网。动态加载失败默认只记录依赖，手动重跑生效。仅对可安全重放的命令使用 `--retry`，也可提前指定 `--include dnn`。可使用 `-v HOST:TARGET:ro` 挂载只读文件。
+从 AMD 源安装 BLAS 或 DNN 时会自动获取缺失的 ubuntu:24.04 解包镜像，下载并校验对应的锁定归档。DNN 依赖 BLAS。支持绝对路径或镜像 PATH 内的 ELF 程序名，容器禁网。动态加载失败默认只记录依赖，手动重跑生效。仅对可安全重放的命令使用 `--retry`，也可提前指定 `--include dnn`。可使用 `-v HOST:TARGET:ro` 挂载只读文件。
 
 安装后仓库中的 `python examples/run.py ptx` 和 `cubin` 自动使用启动器。传 `--full` 可切回已注册的完整运行时。Qwen、AOTriton、FFT 及依赖完整 Docker 参数的工作负载请继续使用完整安装或自定义配置。
+
+## 镜像版的下载与回滚
+
+带有 manifest.json 的发布版本将 Linux Core、WSL2 Core、Hook、BLAS、DNN 存为同一个 GHCR 仓库中的独立镜像。只拉取当前平台的 Core 和共享 Hook。BLAS 与 DNN 按需选择。每个镜像用不可变摘要定位。安装器内置的 SHA-256 校验覆盖包含清单的 ZIP。
+
+- `RCD_DOWNLOAD_SOURCE=auto` 为默认值。先查所有本地候选，再依次尝试镜像站和发布仓库。BLAS 或 DNN 拉取失败时，使用锁定的 AMD 归档在本地构建。
+- `registry` 禁止回退到 AMD。`amd` 直接从 AMD 获取可选组。Core 和 Hook 在这两种模式下仍需本地缓存或镜像仓库。
+- `RCD_REGISTRY=registry.example.org/team/components` 指定完整的镜像仓库路径，省略协议、标签和摘要。镜像站必须保留原始 manifest 摘要。
+- 安装另一版本时使用该版本的发布脚本。安装会激活新版，旧版保留在 releases/X.Y.Z。以下命令列出版本并切换默认版本，示例版本必须已安装。设置 RCD_VERSION 可以临时覆盖默认值。回滚不删除镜像，清理 Docker 缓存后可能需要网络。
+
+~~~bash
+python "$HOME/.local/share/radeon-cuda/run.py" --list-versions
+python "$HOME/.local/share/radeon-cuda/run.py" --use-version 0.4.0
+~~~
 
 ### 用 PyTorch 验证按需加载
 

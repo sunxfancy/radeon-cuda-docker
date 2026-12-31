@@ -15,7 +15,14 @@ permissions:
 jobs:
   packages:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Opt in after reviewing redistribution terms for the exact artifacts.
+      REGISTRY_RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.RCD_PUBLISH_COMPONENTS == 'true' }}
+      RCD_FULL_PACKAGE: ${{ vars.RCD_FULL_PACKAGE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,14 +34,33 @@ jobs:
       - run: |
           python3 tools/check_repo.py
           python3 installer/test-native.py
-          bash tools/build.sh --test --package --arch x86_64
+          if [[ "$REGISTRY_RELEASE" == true && "$RCD_FULL_PACKAGE" != true ]]; then
+            bash tools/build.sh --test --release --arch x86_64
+          else
+            bash tools/build.sh --test --package --arch x86_64
+          fi
+      - name: Authenticate for component releases
+        if: env.REGISTRY_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "RCD_PUBLISH_REPOSITORY=ghcr.io/${GITHUB_REPOSITORY,,}/components" >> "$GITHUB_ENV"
+      - name: Assemble and verify release
+        run: |
           if [[ $GITHUB_REF_TYPE == tag ]]; then
             python3 tools/release.py "$GITHUB_REF_NAME"
           else
             python3 tools/release.py
           fi
           python3 tools/verify_packages.py
-          bash dist/install-radeon-cuda.sh --package-path dist/*-x86_64.zip --help
+          if [[ "$REGISTRY_RELEASE" != true || "$RCD_FULL_PACKAGE" == true ]]; then
+            bash dist/install-radeon-cuda.sh --package-path dist/*-x86_64.zip --help
+          fi
+          if [[ "$REGISTRY_RELEASE" == true ]]; then
+            RCD_HOME="$RUNNER_TEMP/rcd" bash dist/install-radeon-cuda.sh --package-path dist/*-linux-core.zip --on-demand
+            python3 "$RUNNER_TEMP/rcd/run.py" --help
+          fi
           bash -n dist/install-radeon-cuda.sh
           pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw dist/install-radeon-cuda.ps1))'
           (cd dist && sha256sum -c SHA256SUMS)
@@ -68,6 +94,6 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "radeon-cuda-docker $GITHUB_REF_NAME" --draft \
-            --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 on x86-64 or .sh for native Linux on x86-64. The package includes runtime dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
-            SHA256SUMS install-radeon-cuda.* *-x86_64.zip* *-core.zip
+            --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 on x86-64 or .sh for native Linux on x86-64. Component releases use digest-pinned GHCR images. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
+            ./*
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
