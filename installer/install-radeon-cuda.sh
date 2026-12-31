@@ -19,6 +19,7 @@ Without options this installs. On native Linux, use sudo to install or
 uninstall.
 
 Options:
+  --on-demand         install the per-user component launcher without sudo
   --check             check the requirements without changing anything
   --uninstall         remove the runtime from the Docker configuration.
                       Copied files and caches are kept
@@ -44,6 +45,14 @@ Examples:
 EOF
 }
 fail() { echo "radeon-cuda: $*" >&2; exit 1; }
+if [[ ${1:-} == --on-demand ]]; then
+    (($# == 1)) || fail 'Use --on-demand alone'
+    if grep -qi microsoft /proc/sys/kernel/osrelease; then
+        exec pwsh.exe -NoProfile -File "$(wslpath -w "$dir/install-radeon-cuda.ps1")" -OnDemand
+    fi
+    exec python3 -B "$dir/install_components.py"
+fi
+[[ ! -f "$dir/../core/platform" || ${1:-} == --help ]] || fail 'Use --on-demand with the core ZIP'
 mode=install
 bundle="$dir/../.local/linux-bundle"
 custom=no

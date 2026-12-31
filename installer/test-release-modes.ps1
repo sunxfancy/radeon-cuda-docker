@@ -11,7 +11,8 @@ function Assert-Mode([hashtable]$Options, [string]$Expected) {
     throw 'Installer unexpectedly passed the host check'
 }
 Assert-Mode @{} $valid
-foreach ($mode in 'Check','Unregister','RepairRegistration') {
+Assert-Mode @{Check=$true; OnDemand=$true} 'Choose one mode.'
+foreach ($mode in 'OnDemand','Check','Unregister','RepairRegistration') {
     Assert-Mode @{$mode=$true} $valid
 }
 Assert-Mode @{Check=$true; RepairRegistration=$true} 'Choose one mode.'

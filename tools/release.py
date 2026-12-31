@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bind both release installers to the exact archives built in this run."""
+from package_core import pack_core
 import hashlib
 from pathlib import Path
 import re
@@ -40,6 +41,12 @@ for script in ("sh", "ps1"):
     entry = f"install-radeon-cuda.{script}"
     template = (Path("installer")/(entry+".in")).read_text().replace("@VERSION@",version)
     template = template.replace("@SHA256_x86_64@", sha).replace("@PARTS_x86_64@", str(count))
+    system = "linux" if script == "sh" else "wsl2"
+    core_sha = pack_core(dist, version, system)
+    core = f"radeon-cuda-docker-{version}-x86_64-{system}-core.zip"
+    (publish/core).hardlink_to(dist/core)
+    lines.append(f"{core_sha}  {core}")
+    template = template.replace("@CORE_SHA256@", core_sha)
     data = template.encode()
     (dist/entry).write_bytes(data)
     (publish/entry).write_bytes(data)

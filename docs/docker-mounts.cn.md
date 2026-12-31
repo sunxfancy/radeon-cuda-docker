@@ -1,6 +1,6 @@
 # Docker 如何挂载 Radeon 运行库
 
-[English](docker-mounts.md)
+[English](docker-mounts.md) · [实验性按需组件挂载](components.cn.md)
 
 本文以发布 ZIP 安装的 runtime 为例。其他机器可以使用同一份容器镜像和启动命令，前提是该机已经完成安装，并且当前 Docker 引擎已注册 `radeon-cuda`。
 

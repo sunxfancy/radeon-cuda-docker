@@ -2,6 +2,8 @@
 
 [架构与运行流程](architecture.cn.md) · [Docker 挂载与验证](docker-mounts.cn.md) · [English](packages.md)
 
+想减少下载量，可选择[按需安装](components.cn.md)。Windows 使用 `-OnDemand`，Linux 使用 `--on-demand`。需要包含新安装脚本和核心 ZIP 的构建。默认仍按下文进行完整安装。
+
 按 Docker 所在平台和 Linux CPU 架构选包。Linux 执行 `uname -m`，Windows 在 PowerShell 执行 `wsl -d docker-desktop -e uname -m`。Windows 包中的程序运行在 WSL2 的 Linux 环境内。
 
 | ZIP | 平台 | 依赖来源 |

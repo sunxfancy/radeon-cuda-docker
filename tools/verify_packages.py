@@ -46,6 +46,15 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
         with zipfile.ZipFile(archive) as z:
             z.extractall(tmp)
         root, = Path(tmp).iterdir()
+        if name.endswith('-core.zip'):
+            system = (root/'core/platform').read_text().strip()
+            assert system in ('linux','wsl2') and name.endswith(f'-x86_64-{system}-core.zip')
+            assert root.name == archive.stem and not (root/'cache').exists()
+            for entry in ('core/rcd.tar','core/hook.tar','installer/install_components.py',
+                          'tools/rcd_components.py','tools/packages/components.lock.json'):
+                assert (root/entry).stat().st_size > 0
+            print('Verified',system,name)
+            continue
         meta = json.loads((root/'package.json').read_text())
         cpu = meta['cpu']
         assert cpu == 'x86_64'

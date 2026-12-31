@@ -28,12 +28,12 @@ jobs:
           python3 tools/check_repo.py
           python3 installer/test-native.py
           bash tools/build.sh --test --package --arch x86_64
-          python3 tools/verify_packages.py
           if [[ $GITHUB_REF_TYPE == tag ]]; then
             python3 tools/release.py "$GITHUB_REF_NAME"
           else
             python3 tools/release.py
           fi
+          python3 tools/verify_packages.py
           bash dist/install-radeon-cuda.sh --package-path dist/*-x86_64.zip --help
           bash -n dist/install-radeon-cuda.sh
           pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw dist/install-radeon-cuda.ps1))'
@@ -69,5 +69,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "radeon-cuda-docker $GITHUB_REF_NAME" --draft \
             --notes "Experimental Docker runtime for AMD GPUs. Use the .ps1 installer for Windows WSL2 on x86-64 or .sh for native Linux on x86-64. The package includes runtime dependencies. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/packages.md" \
-            SHA256SUMS install-radeon-cuda.* *-x86_64.zip*
+            SHA256SUMS install-radeon-cuda.* *-x86_64.zip* *-core.zip
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

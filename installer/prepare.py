@@ -12,7 +12,9 @@ From the package directory (the one with package.json), on Linux or in WSL:
 
 Requires Ubuntu 24.04 with Python 3.12+, dpkg, curl, libdrm-amdgpu1,
 libelf1t64, libnuma1 and libzstd1. The package must match the CPU of this
-machine. A source checkout has no package.json and cannot be used.
+machine. A source checkout has no package.json. For the experimental
+component launcher only, use --core-from-build PAYLOAD --output DIR
+to create rcd.tar and hook.tar from a trusted x86-64 source build.
 
 Pass --deps-dir DIR for a trusted prepared Linux dependency tree. Otherwise
 use an adjacent deps/ tree or the bundled dependency archives. See docs/packages.md.
@@ -84,6 +86,8 @@ def dependencies(dst, files, system):
                         aot.extract(entry,dst/'aot',filter='data')
     # Some programs load these libraries by their unversioned names.
     for name,version in [('librocblas.so','5'),('libhipblaslt.so','1')]:
+        if 'rocblas.deb' not in files:
+            continue
         link = dst/'blas'/ROCM/name
         if not link.is_symlink() and not link.exists():
             link.symlink_to(name+'.'+version)
@@ -125,15 +129,54 @@ def prepare(dst, info, files, system, local):
     check_deps(dst,info['cpu'])
 
 
+def prepare_core(payload, dst, system):
+    """Stage a standalone core for tools/rcd_components.py, never a full installation."""
+    if platform.machine() != 'x86_64' or sys.platform != 'linux':
+        sys.exit('Prepare component images on x86-64 Linux or WSL2')
+    hook = payload/'hook'
+    for name in ('register.so', 'libcuda.so.1', 'bin/rcd-het'):
+        verify(hook/name, 'x86_64')
+    if dst.exists():
+        sys.exit(f'Choose a new output directory: {dst}')
+    packaged = (ROOT/'package.json').is_file()
+    files = acquire(ROOT/'cache' if packaged else ROOT/'build/pack-cache', {'rcd', 'bin'}, offline=packaged)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # Keep case-sensitive SONAMEs (libcublasLt vs libcublaslt) on Linux.
+    # Only tar files cross the WSL/Windows filesystem boundary.
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp, tempfile.TemporaryDirectory(dir=dst.parent) as output:
+        stage = Path(tmp)/'core'
+        shutil.copytree(hook, stage/'hook')
+        for binary in (stage/'hook').rglob('*'):
+            if binary.is_file() and binary.name != 'version':
+                binary.chmod(0o755)
+        dependencies(stage, files, system)
+        for name in ['rcd/zluda/libnvcuda.so', 'rcd/noble/ld-linux-x86-64.so.2',
+                     'hook/bin/ptxas', 'hook/bin/cuobjdump', 'hook/bin/nvdisasm',
+                     Path('rcd')/ROCM/'libamdhip64.so.7']:
+            verify(stage/name, 'x86_64')
+        for group in ('rcd', 'hook'):
+            with tarfile.open(Path(output)/(group+'.tar'), 'x') as layer:
+                layer.add(stage/group, arcname='.')
+        (Path(output)/'platform').write_text(system)
+        Path(output).rename(dst)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('system',choices=['linux','wsl2'],help='target Docker environment')
     parser.add_argument('--deps-dir',type=Path,help='trusted prepared dependency tree')
+    parser.add_argument('--core-from-build', type=Path, metavar='PAYLOAD',
+                        help='write hook.tar and rcd.tar from a trusted build for Docker image mounts')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check',action='store_true',help='verify the package without creating files')
     mode.add_argument('--output',type=Path,metavar='DIR',help='prepare the files in this new directory')
     mode.add_argument('--archive',type=Path,metavar='FILE',help='prepare the files in this new tar archive')
     args = parser.parse_args()
+    if args.core_from_build:
+        if not args.output or args.deps_dir:
+            parser.error('--core-from-build requires --output and excludes --deps-dir')
+        prepare_core(args.core_from_build, args.output, args.system)
+        return
     info = json.loads((ROOT/'package.json').read_text())
     lock_digest = info.get('runtime_lock_sha256')
     if lock_digest is not None and sha(ROOT/'tools/packages/runtime.lock.json') != lock_digest:

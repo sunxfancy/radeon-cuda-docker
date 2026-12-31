@@ -39,6 +39,7 @@ def pack(cpu, mode):
         shutil.copytree(payload, root/'payload')
         # Only files selected here are shipped. Add new installer inputs to this list.
         files = ['LICENSE','THIRD_PARTY.md','lift/LICENSE-APACHE','lift/LICENSE-MIT',
+                 'installer/install_components.py','tools/rcd_components.py','docs/components.md','docs/components.cn.md',
                  'tools/packages/archives.py','tools/packages/components.lock.json',
                  'tools/packages/runtime.lock.json','tools/build.sh','tools/assemble.py',
                  'tools/package.sh','tools/package.py','tools/build.ps1','docs/architecture.md','docs/architecture.cn.md',
