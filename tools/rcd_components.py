@@ -87,6 +87,7 @@ def import_layer(helper, source, tag):
             "docker",
             "run",
             "--rm",
+            "--platform=linux/amd64",
             "--network=none",
             "--pull=never",
             "--read-only",
@@ -121,13 +122,25 @@ def import_stream(cmd, tag):
     docker("image", "tag", image, tag)
 
 
-def locked_layer(helper, group, tag):
+def locked_layer(helper, group, tag, *, pull_helper=False):
     """Build only the requested optional group from existing SHA-256 locks."""
     if group not in ("blas", "dnn"):
         raise ValueError("locked sources support only blas and dnn")
-    if not inspect(helper):
-        raise ValueError(
-            f"Pull the trusted extraction helper {helper} before downloading {group}"
+    # A cached multi-arch tag can contain only the ARM64 variant. Verify the
+    # actual AMD64 tools before downloading gigabytes of temporary archives.
+    with provision_lock(helper):
+        docker(
+            "run",
+            "--rm",
+            "--platform=linux/amd64",
+            "--pull=missing" if pull_helper else "--pull=never",
+            "--network=none",
+            "--read-only",
+            "--entrypoint",
+            "sh",
+            helper,
+            "-c",
+            "command -v dpkg-deb && command -v tar",
         )
     if __package__:
         from .packages.archives import acquire
@@ -158,6 +171,7 @@ exec tar -C /out -cf - .
                 "docker",
                 "run",
                 "--rm",
+                "--platform=linux/amd64",
                 "--pull=never",
                 "--network=none",
                 "--mount",
@@ -305,11 +319,12 @@ def provision(config, group, ref):
                 raise ValueError("Expected a trusted component tar file")
             docker("import", "--platform", "linux/amd64", str(archive), ref)
         elif source == "locked":
-            if config.get("pull_helper") and not inspect(config["helper"]):
-                with provision_lock(config["helper"]):
-                    if not inspect(config["helper"]):
-                        docker("pull", "--platform", "linux/amd64", config["helper"])
-            locked_layer(config["helper"], group, ref)
+            locked_layer(
+                config["helper"],
+                group,
+                ref,
+                pull_helper=config.get("pull_helper", False),
+            )
         else:
             import_layer(config["helper"], source, ref)
     else:

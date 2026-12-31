@@ -50,12 +50,15 @@ class Components(unittest.TestCase):
 
     @patch.object(rcd, "import_stream")
     @patch("tools.packages.archives.acquire")
-    @patch.object(rcd, "inspect", return_value="trusted")
-    def test_locked_group(self, inspect, acquire, stream):
+    @patch.object(rcd, "provision_lock")
+    @patch.object(rcd, "docker")
+    def test_locked_group(self, docker, lock, acquire, stream):
         acquire.return_value = {"rocblas.deb": Path("rocblas.deb")}
         rcd.locked_layer("helper", "blas", "local:blas")
         self.assertEqual(acquire.call_args.args[1], {"blas"})
         self.assertEqual(stream.call_args.args[0][-1], "blas")
+        self.assertIn("--platform=linux/amd64", stream.call_args.args[0])
+        self.assertIn("--pull=never", docker.call_args.args)
         with self.assertRaises(ValueError):
             rcd.locked_layer("helper", "math", "local:math")
         self.assertEqual(acquire.call_count, 1)
@@ -179,20 +182,22 @@ class ComponentInstall(unittest.TestCase):
             self.assertEqual(config["sources"]["dnn"], "locked")
 
     @patch.object(rcd, "provision_lock")
-    @patch.object(rcd, "locked_layer")
-    @patch.object(rcd, "docker")
-    @patch.object(rcd, "inspect", side_effect=[None, None, "image"])
-    def test_cold_helper(self, inspect, docker, locked, lock):
+    @patch("tools.packages.archives.acquire")
+    @patch.object(
+        rcd, "docker", side_effect=subprocess.CalledProcessError(125, "docker")
+    )
+    def test_cold_helper(self, docker, acquire, lock):
         config = {
             "helper": "ubuntu:24.04",
             "pull_helper": True,
             "sources": {"blas": "locked"},
         }
-        self.assertEqual(rcd.provision(config, "blas", "local:blas"), "image")
-        docker.assert_called_once_with(
-            "pull", "--platform", "linux/amd64", "ubuntu:24.04"
-        )
-        locked.assert_called_once_with("ubuntu:24.04", "blas", "local:blas")
+        with self.assertRaises(subprocess.CalledProcessError):
+            rcd.provision(config, "blas", "local:blas")
+        self.assertIn("--platform=linux/amd64", docker.call_args.args)
+        self.assertIn("--pull=missing", docker.call_args.args)
+        self.assertIn("ubuntu:24.04", docker.call_args.args)
+        acquire.assert_not_called()
 
 
 class CommandResolution(unittest.TestCase):
