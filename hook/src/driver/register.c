@@ -69,15 +69,16 @@ static int eligible(const struct wrapper *w){
     p+=16;
     const char *probe=getenv("RCD_EXPERIMENTAL_SM90");
     int with_ptx=probe && !strcmp(probe,"1");
-    int sm80=0;
+    int sm80=0, sm90=0;
     while(i<n){
         if(n-i<64 || (word(p+i)!=0x01010002 && !(with_ptx && word(p+i)==0x01010001)) || word(p+i+12))return 0;
         size_t h=word(p+i+4),len=word(p+i+8);
         if(h<64 || !len || h+len>n-i)return 0;
         if(word(p+i)==0x01010002 && word(p+i+28)==80)sm80++;
+        if(word(p+i)==0x01010002 && word(p+i+28)==90)sm90++;
         i+=h+len;
     }
-    return sm80==1;
+    return sm80==1 || (!sm80 && sm90==1);
 }
 void **__cudaRegisterFatBinary(void *data){
     void **cookie=NEXT(__cudaRegisterFatBinary)(data);

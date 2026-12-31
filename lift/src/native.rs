@@ -579,8 +579,8 @@ fn extended(bytes: &[u8], path: &std::ffi::OsStr, name: &str) -> Result<String, 
 fn lower_listing(bytes: &[u8], name: &str, text: &str) -> Result<String, String> {
     let elf = object::File::parse(bytes).map_err(|e| e.to_string())?;
     // Only the disassembler-backed path can interpret SM86 instructions.
-    if !matches!(sm_version(bytes), Some(80 | 86)) || bytes.get(16..20) != Some(&[2, 0, 190, 0]) {
-        return Err("expected SM80 or SM86 cubin".into());
+    if !matches!(sm_version(bytes), Some(80 | 86 | 90)) || bytes.get(16..20) != Some(&[2, 0, 190, 0]) {
+        return Err("expected SM80, SM86 or SM90 cubin".into());
     }
     let section = |prefix: &str| elf.section_by_name(&format!("{prefix}.{name}"));
     let data = |prefix: &str| {
@@ -649,6 +649,7 @@ fn lower_listing(bytes: &[u8], name: &str, text: &str) -> Result<String, String>
         banks.as_ref(),
         &callees,
         &assertions,
+        sm_version(bytes) == Some(90),
     )
 }
 
@@ -657,6 +658,31 @@ pub(super) fn recover(
     path: &std::ffi::OsStr,
     key: Option<&str>,
 ) -> Result<String, String> {
+    if sm_version(bytes) == Some(90) && key.is_none() {
+        let elf = object::File::parse(bytes).map_err(|e| e.to_string())?;
+        let mut module = String::new();
+        let mut header = String::new();
+        for section in elf.sections() {
+            let Some(name) = section.name().ok().and_then(|s| s.strip_prefix(".text.")) else {
+                continue;
+            };
+            let ptx = extended(bytes, path, name)?;
+            let (directives, body) = ptx.split_once(".address_size 64\n")
+                .ok_or("missing PTX header")?;
+            if module.is_empty() {
+                header.push_str(directives);
+                module.push_str(&ptx);
+            } else if directives == header && body.starts_with(".visible .entry ") {
+                module.push_str(body);
+            } else {
+                return Err("select one SM90 kernel for differing module declarations".into());
+            }
+        }
+        if module.is_empty() {
+            return Err("missing SM90 kernel".into());
+        }
+        return Ok(module);
+    }
     match (selected(bytes, true, key), key) {
         (Err(_), Some(name)) => extended(bytes, path, name),
         (result, _) => result,
@@ -901,6 +927,7 @@ pub(super) fn is_sm80(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn sm_version(bytes: &[u8]) -> Option<u8> {
+    if bytes.get(..6) != Some(b"\x7fELF\x02\x01") { return None; }
     let idx = if bytes.get(8) == Some(&8) { 49 } else { 48 };
     bytes.get(idx).copied()
 }

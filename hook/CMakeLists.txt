@@ -57,7 +57,7 @@ if(RCD_BUILD_DRIVER)
     VERBATIM)
   add_custom_target(generate_streams DEPENDS "${streams}")
   add_library(dispatch OBJECT src/driver/streams.c src/driver/pitched.c src/driver/hip_api.c
-    src/driver/common.c src/driver/graph_nodes.c)
+    src/driver/common.c src/driver/graph_nodes.c src/driver/tensor_map.c)
   add_dependencies(dispatch generate_streams)
   set_target_properties(dispatch PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(dispatch PRIVATE include "${generated}" "${RCD_CUDA_INCLUDE}")

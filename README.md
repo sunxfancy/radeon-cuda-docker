@@ -39,7 +39,7 @@ flowchart TD
     A[CUDA application in a Linux container] --> B[CUDA Driver and Runtime calls]
     B --> C[ZLUDA]
     B --> D[Optional module and library hooks]
-    D --> E[Embedded PTX or supported SM80 recovery]
+    D --> E[Embedded PTX or supported SM80 or SM90 recovery]
     E --> C
     D --> F[MIOpen and rocBLAS]
     C --> G[ROCm]
@@ -49,7 +49,7 @@ flowchart TD
 
 1. **Start the container.** Docker calls the [Rust OCI runtime](runtime/src/main.rs). It exposes AMD GPU devices, mounts compatibility libraries read-only, sets the library search path and hands control to `runc`.
 2. **Route CUDA calls.** [Native hooks](hook/README.md) intercept calls at the shared-library boundary and route them to ZLUDA, HIP or AMD math libraries. For example, supported cuDNN attention graphs run through AOTriton.
-3. **Run GPU kernels.** The runtime prefers embedded PTX. When only supported SM80 machine code is available, the [Rust translator](lift/README.md) attempts to recover PTX from SASS and caches the result. ZLUDA compiles the PTX for the AMD GPU.
+3. **Run GPU kernels.** The runtime prefers embedded PTX. When only supported SM80 or SM90 machine code is available, the [Rust translator](lift/README.md) attempts to recover PTX from SASS and caches the result. ZLUDA compiles the PTX for the AMD GPU.
 
 CUDA API and instruction coverage is partial. Framework versions can also select different execution paths. See the [architecture diagrams and execution flow](docs/architecture.md).
 

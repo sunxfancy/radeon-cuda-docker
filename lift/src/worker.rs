@@ -48,7 +48,7 @@ fn records(b: &[u8]) -> Result<Vec<Record<'_>>> {
             return Err("Invalid Fatbin record".into());
         }
         let sm = u32::from_le_bytes(rest[28..32].try_into()?);
-        if kind == 1 || (kind == 2 && sm == 80) {
+        if kind == 1 || (kind == 2 && matches!(sm, 80 | 90)) {
             if !seen.insert((kind, sm)) {
                 return Err("Ambiguous architecture images".into());
             }
@@ -145,7 +145,7 @@ fn extract(r: &Record, root: &Path) -> Result<Vec<u8>> {
             let minor = u16::from_le_bytes(r.raw[24..26].try_into()?);
             data.splice(..0, format!(".version {major}.{minor}\n").bytes());
         }
-    } else if data.len() < 64 || !data.starts_with(b"\x7fELF") || !crate::native::is_sm80(&data) {
+    } else if data.len() < 64 || !data.starts_with(b"\x7fELF") || crate::native::sm_version(&data).map(u32::from) != Some(r.sm) {
         return Err("CUBIN payload mismatch".into());
     }
     Ok(data)
@@ -394,7 +394,7 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
                 return Ok(prepare_ptx(&scoped_ptx(text, name)?));
             }
         }
-        let cubin = table.iter().find(|r| !r.ptx);
+        let cubin = table.iter().filter(|r| !r.ptx).min_by_key(|r| r.sm);
         if let Some(r) = cubin {
             extracted = extract(r, root)?;
             bytes = &extracted;
@@ -402,7 +402,7 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
             let syms = tool(Command::new("cuobjdump").arg("-symbols").arg(&src))?;
             required = cubin_entries(std::str::from_utf8(&syms)?);
             if required.is_empty() {
-                return Err("No kernel symbols in SM80 image".into());
+                return Err("No kernel symbols in CUDA image".into());
             }
         }
         if let Some((sm, ptx, names)) = ptx_data {
@@ -418,9 +418,9 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
             }
         }
         if cubin.is_none() {
-            return Err("No usable PTX or SM80 image".into());
+            return Err("No usable PTX or CUDA image".into());
         }
-        eprintln!("[rcd] Fatbin -> SM80 CUBIN ({} kernels)", required.len());
+        eprintln!("[rcd] Fatbin -> SM{} CUBIN ({} kernels)", cubin.unwrap().sm, required.len());
     } else {
         fs::write(&src, bytes)?;
     }
@@ -434,7 +434,7 @@ fn translate(blob: &[u8], root: &Path, kernel: Option<&str>) -> Result<String> {
         }
     } else if let Some(k) = kernel {
         if !required.is_empty() && !required.contains(k) {
-            return Err("Requested entry absent from SM80 image".into());
+            return Err("Requested entry absent from CUDA image".into());
         }
         required = Names::from([k.to_owned()]);
         eprintln!("[rcd] selected {k}");
@@ -636,6 +636,16 @@ fn run() -> Result<()> {
             } else {
                 b"base4"
             },
+            if std::env::var_os("RCD_GMMA_SCALAR").is_some() {
+                b"gmma-scalar-v20"
+            } else {
+                b"gmma-mma-v20"
+            },
+            if std::env::var_os("RCD_GFX12_SW128").is_some() { b"gfx12" } else { b"ptx" },
+            if std::env::var("RCD_TMA_ROLL").as_deref() == Ok("1") && std::env::var_os("RCD_TMA_BANK").is_none() { b"roll" } else { b"bank" },
+            if std::env::var_os("RCD_TMA_PREFIX").is_some() { b"prefix" } else { b"full" },
+            if std::env::var_os("RCD_TMA_CYCLES").is_some() { b"cycles" } else { b"normal" },
+            if std::env::var_os("RCD_TMA_SYNC").is_some() { b"sync" } else { b"pipe" },
             key.unwrap_or("").as_bytes(),
             spec.as_bytes(),
             &blob,
@@ -729,6 +739,9 @@ mod tests {
         let blob = |n: usize| [HEADER, &((65 * n) as u64).to_le_bytes(), &rec.repeat(n)].concat();
         assert_eq!(records(&blob(1)).unwrap().len(), 1);
         assert!(records(&blob(2)).is_err());
+        let mut hopper = blob(1);
+        hopper[16 + 28] = 90;
+        assert_eq!(records(&hopper).unwrap()[0].sm, 90);
         let mut bad = blob(1);
         bad[24..32].fill(255);
         assert!(records(&bad).is_err());

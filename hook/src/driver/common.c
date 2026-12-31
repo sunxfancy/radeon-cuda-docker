@@ -317,6 +317,7 @@ void common_redirect(const char *name,void **p,int version,uint64_t flags){
         if(!strcmp(name,"cuLinkComplete")){*p=(void*)cuLinkComplete;return;}
         if(!strcmp(name,"cuLinkDestroy")){*p=(void*)cuLinkDestroy;return;}
     }
+    if(version>=12000 && !strcmp(name,"cuTensorMapEncodeTiled")){*p=(void*)cuTensorMapEncodeTiled;return;}
     if(!strcmp(name,"cuGetErrorName")){*p=(void*)cuGetErrorName;return;}
     if(!strcmp(name,"cuOccupancyMaxActiveBlocksPerMultiprocessor")){
         *p=(void*)cuOccupancyMaxActiveBlocksPerMultiprocessor;return;
