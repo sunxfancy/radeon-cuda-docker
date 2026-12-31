@@ -2,9 +2,9 @@
 #requires -Version 7.0
 # Release packaging replaces the version and checksum below.
 [CmdletBinding()]
-param([switch]$RepairRegistration, [switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
+param([switch]$OnDemand, [switch]$RepairRegistration, [switch]$Check, [switch]$Unregister, [string]$PackagePath, [string]$DepsDir)
 $ErrorActionPreference = 'Stop'
-if (@($Check, $Unregister, $RepairRegistration).Where({ $_.IsPresent }).Count -gt 1) { throw 'Choose one mode.' }
+if (@($Check, $Unregister, $RepairRegistration, $OnDemand).Where({ $_.IsPresent }).Count -gt 1) { throw 'Choose one mode.' }
 if (!$IsWindows) { throw 'Use the Linux installer on Linux.' }
 $version = '@VERSION@'
 $cpu = wsl.exe -d docker-desktop -e uname -m
@@ -15,6 +15,12 @@ switch ($cpu) {
 }
 if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
 $name = "radeon-cuda-docker-$version-$arch"
+if ($OnDemand) {
+    if ($Check -or $Unregister -or $RepairRegistration -or $DepsDir) { throw 'Use -OnDemand alone or with -PackagePath' }
+    $name += '-wsl2-core'
+    $sha = '@CORE_SHA256@'
+    $parts = 1
+}
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("rcd-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
@@ -38,6 +44,7 @@ try {
     Write-Host "Verified $name.zip"
     Expand-Archive -LiteralPath $zip -DestinationPath $tmp
     $options = @{}
+    if ($OnDemand) { $options.OnDemand = $true }
     if ($DepsDir) { $options.DepsDir = $DepsDir }
     if ($Check) { $options.Check = $true }
     if ($RepairRegistration) { $options.RepairRegistration = $true }

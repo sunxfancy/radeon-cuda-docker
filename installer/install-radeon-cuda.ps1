@@ -29,6 +29,10 @@ What it changes:
 .PARAMETER RepairRegistration
 Register existing binaries and install the logon task without deploying files.
 
+.PARAMETER OnDemand
+Install the per-user component launcher. Only the hook and runtime core
+are imported. This mode does not register an OCI runtime.
+
 .PARAMETER Check
 Check the requirements without changing anything. For an online package,
 the dependencies are not downloaded. GPU programs are not tested.
@@ -54,6 +58,7 @@ and caches are kept. -Uninstall does the same.
 #requires -Version 7.0
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
+    [Parameter(ParameterSetName='Components')][switch]$OnDemand,
     [Parameter(ParameterSetName='Repair')][switch]$RepairRegistration,
     [Parameter(ParameterSetName='Remove')][Alias('Uninstall')][switch]$Unregister,
     [Parameter(ParameterSetName='Install')][switch]$BinaryOnly,
@@ -65,6 +70,13 @@ Push-Location "$PSScriptRoot/.."
 try {
     if ((docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}') -ne 'npipe:////./pipe/dockerDesktopLinuxEngine') {throw 'Expected the local Docker Desktop Linux pipe'}
     if ((docker context show) -ne 'desktop-linux' -or $env:DOCKER_HOST) {throw 'Select the local desktop-linux context first'}
+    if ($OnDemand) {
+        if ($DepsDir) { throw '-DepsDir requires a full installation' }
+        python -B installer/install_components.py
+        if ($LASTEXITCODE) { throw 'Component installation failed' }
+        return
+    }
+    if (Test-Path core/platform) { throw 'Use -OnDemand with the core package' }
     $exe='/var/lib/docker/radeon-cuda/runtime'
     $file=Join-Path $HOME '.docker/daemon.json'
     $config=if(Test-Path $file){Get-Content -Raw $file|ConvertFrom-Json -AsHashtable}else{@{}}

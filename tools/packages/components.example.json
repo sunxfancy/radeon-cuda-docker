@@ -1,0 +1,15 @@
+{
+  "helper": "ubuntu:24.04",
+  "images": {
+    "rcd": "rcd-local/core:rocm721",
+    "hook": "rcd-local/hook:dev",
+    "blas": "rcd-local/blas:rocm721",
+    "dnn": "rcd-local/dnn:rocm721"
+  },
+  "sources": {
+    "rcd": ".local/components/rcd.tar",
+    "hook": ".local/components/hook.tar",
+    "blas": "locked",
+    "dnn": "locked"
+  }
+}

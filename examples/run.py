@@ -20,11 +20,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('example', choices=['ptx', 'cubin', 'qwen'])
     parser.add_argument('--model', type=Path, help='Qwen directory including packages/ (default: .local/llm)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--full', action='store_true', help='force the registered runtime')
+    mode.add_argument('--on-demand', action='store_true', help='use the installed component launcher for PTX or cubin')
     options = parser.parse_args()
+    home = Path(os.environ.get('RCD_HOME') or Path.home()/'.local/share/radeon-cuda').resolve()
+    launcher = home/'run.py'
+    if options.on_demand and options.example == 'qwen':
+        parser.error('Qwen requires the full runtime with the cudnn profile')
+    if options.on_demand and not launcher.is_file():
+        parser.error('Install with -OnDemand or --on-demand first')
+
     if options.model and options.example != 'qwen':
         parser.error('--model is only for qwen')
     docker = ['docker', 'run', '--rm', '--network', 'none', '--runtime=radeon-cuda',
               '-v', f'{ROOT / "examples"}:/examples:ro']
+    if not options.full and options.example != 'qwen' and (options.on_demand or (launcher.is_file() and (home/'components.json').is_file())):
+        docker = [sys.executable, str(launcher), '-v', f'{ROOT / "examples"}:/examples:ro']
     if options.example == 'qwen':
         model = options.model.resolve() if options.model else ROOT/'.local/llm'
         for name in ['config.json', 'tokenizer.json', 'model.safetensors', 'packages/transformers']:

@@ -2,6 +2,8 @@
 
 [Architecture and execution flow](architecture.md) · [Docker mounts and verification](docker-mounts.md) · [中文](packages.cn.md)
 
+For a smaller install, use [on-demand components](components.md) with `-OnDemand` on Windows or `--on-demand` on Linux. This requires a build with the new installers and core ZIPs. The full installation below remains the default.
+
 Choose by Docker host and Linux CPU architecture. Check `uname -m` on Linux or `wsl -d docker-desktop -e uname -m` in PowerShell. Windows packages contain Linux binaries for WSL2.
 
 | ZIP | Platforms | Dependencies |

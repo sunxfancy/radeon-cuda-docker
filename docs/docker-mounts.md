@@ -1,6 +1,6 @@
 # How Docker mounts the Radeon runtime libraries
 
-[中文](docker-mounts.cn.md)
+[中文](docker-mounts.cn.md) · [Experimental on-demand component mounts](components.md)
 
 This guide covers installations from a release ZIP. To use the same image and launch command on another host, install the release there and verify that the active Docker engine has registered `radeon-cuda`.
 
