@@ -44,6 +44,19 @@ class Registry(unittest.TestCase):
         )
         self.config = rcd.registry_config(manifest(), "linux", PACKAGES)
 
+    def test_cache_key_scope(self):
+        inputs = [{"file": "blas.deb", "sha256": "a"}]
+        ident = registry.optional_id("blas", inputs)
+        with patch.object(registry, "publish"):
+            self.assertEqual(registry.optional_id("blas", inputs), ident)
+        with patch.object(registry, "ROCM", "next"):
+            self.assertNotEqual(registry.optional_id("blas", inputs), ident)
+        self.assertNotEqual(
+            registry.optional_id("blas", inputs + [{"file": "more.deb"}]), ident
+        )
+        with patch.object(registry, "optional_layers", registry.copy_layers):
+            self.assertNotEqual(registry.optional_id("blas", inputs), ident)
+
     def test_validation(self):
         for key, value in [
             ("version", "../bad"),

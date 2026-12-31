@@ -130,5 +130,5 @@ deps/
 
 1. 发布前审核实际分发文件的许可和声明，尤其是 NVIDIA 工具、ZLUDA、ROCm 及系统库。确认可分发后，将仓库 Actions 变量 RCD_PUBLISH_COMPONENTS 设为 true。默认沿用原打包模式。手动运行 Release 仍只构建本地安装包，不推送镜像。
 2. 更新 runtime/Cargo.toml 及对应锁文件。推送匹配的 vX.Y.Z 标签会使用 GITHUB_TOKEN 的 packages:write 权限将组件发布到 ghcr.io/OWNER/REPO/components。若首次创建的包是私有的，匿名检查会阻止发布。确认公开范围后，在 GHCR 中设为 Public，再重跑失败任务。不要删除仍被历史清单引用的镜像版本。
-3. 构建根据规范化的 Core 与 Hook 文件内容生成标签。ZLUDA 和 CUDA 工具分别放在所属镜像的独立层。可选组使用 ROCm 版本、锁定记录与构建脚本的哈希作为复用依据。命中已有标签时跳过相应可选包下载。每个 AMD deb 各自生成一层。manifest.json 固定镜像摘要、组件依赖及回退归档。校验发布资产并试装 Linux 启动器后才创建 GitHub Release。
+3. 构建根据规范化的 Core 与 Hook 文件内容生成标签。ZLUDA 和 CUDA 工具分别放在所属镜像的独立层。可选组使用 ROCm 版本、锁定记录与组装逻辑的哈希作为复用依据。命中已有标签时跳过相应可选包下载。每个 AMD deb 各自生成一层。manifest.json 固定镜像摘要、组件依赖及回退归档。校验发布资产并试装 Linux 启动器后才创建 GitHub Release。
 4. 镜像版默认跳过完整 ZIP。若需同时发布完整包，将 RCD_FULL_PACKAGE 设为 true。完整包模式仍支持原有 OCI runtime。镜像模式使用[按需启动器](components.cn.md)。
