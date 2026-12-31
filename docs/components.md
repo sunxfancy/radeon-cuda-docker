@@ -18,11 +18,25 @@ bash install-radeon-cuda.sh --on-demand
 python3 ~/.local/share/radeon-cuda/run.py IMAGE /usr/bin/python3 app.py
 ~~~
 
-The release installer fetches and verifies only the platform core ZIP. After a source build, use the same flags on the scripts under installer. They use .local/components or prepare the core from the release payload. The default home is ~/.local/share/radeon-cuda. To override it, set the same RCD_HOME at install and launch. Core tar files remain available after Docker cache pruning. Upgrades retain older archives and images.
+The release installer verifies the platform ZIP. Registry releases ship the launcher, manifest, locks and documentation in the ZIP and pull two images during installation. After a source build, use the same flags on the scripts under installer. They use .local/components or prepare the core from the release payload. The default home is ~/.local/share/radeon-cuda. To override it, set the same RCD_HOME at install and launch. Tar installations retain the core archives. Registry installations pull the pinned digests again after cache pruning. Upgrades retain older archives and images.
 
-The first BLAS or DNN request pulls ubuntu:24.04 if missing and verifies the locked downloads. DNN includes BLAS. Use an absolute ELF path or a name on the image PATH. Containers run without networking. A late load failure records the missing groups for the next invocation. Use `--retry` only for replay-safe commands or preload with `--include dnn`. Read-only binds use `-v HOST:TARGET:ro`.
+AMD archive installs pull ubuntu:24.04 if missing and verify the locked downloads. DNN includes BLAS. Use an absolute ELF path or a name on the image PATH. Containers run without networking. A late load failure records the missing groups for the next invocation. Use `--retry` only for replay-safe commands or preload with `--include dnn`. Read-only binds use `-v HOST:TARGET:ro`.
 
 After installation, the repository's `python examples/run.py ptx` and `cubin` select this launcher automatically. Pass `--full` for the registered runtime. Keep the full installation or a custom configuration for Qwen, AOTriton, FFT and workloads needing general Docker options.
+
+## Registry downloads and rollback
+
+Releases with manifest.json store Linux Core, WSL2 Core, Hook, BLAS and DNN as independent images in one GHCR repository. Installation fetches only the matching Core and shared Hook. BLAS and DNN load on demand. The installer pins the SHA-256 of the ZIP containing the manifest, which pins every image by digest.
+
+- The default `RCD_DOWNLOAD_SOURCE=auto` checks all local candidates before the mirror and release registry. Failed BLAS or DNN pulls fall back to verified AMD archives and local assembly.
+- `registry` disables AMD fallback. `amd` selects AMD for optional groups. Both modes still require cached or registry images for Core and Hook.
+- `RCD_REGISTRY=registry.example.org/team/components` sets the full mirror repository without a scheme, tag or digest. Copies must preserve the original manifest digests.
+- Use another release's installer to activate that version. Older launchers and locks remain under releases/X.Y.Z. List installed versions and switch the default below, substituting an installed version. RCD_VERSION overrides the default for a process. Rollback keeps cached images and can require network access after pruning.
+
+~~~bash
+python "$HOME/.local/share/radeon-cuda/run.py" --list-versions
+python "$HOME/.local/share/radeon-cuda/run.py" --use-version 0.4.0
+~~~
 
 ### Verify on-demand loading with PyTorch
 

@@ -13,7 +13,10 @@ switch ($cpu) {
     'x86_64' { $arch='x86_64'; $sha='@SHA256_x86_64@'; $parts='@PARTS_x86_64@' }
     default { throw "Unsupported CPU: $cpu" }
 }
-if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
+if ($sha -eq 'registry-only') {
+    if ($Check -or $Unregister -or $RepairRegistration -or $DepsDir) { throw 'This release provides only the component installer.' }
+    $OnDemand = $true
+} elseif ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Download install-radeon-cuda.ps1 from GitHub Releases.' }
 $name = "radeon-cuda-docker-$version-$arch"
 if ($OnDemand) {
     if ($Check -or $Unregister -or $RepairRegistration -or $DepsDir) { throw 'Use -OnDemand alone or with -PackagePath' }

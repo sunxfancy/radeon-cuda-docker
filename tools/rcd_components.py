@@ -202,7 +202,84 @@ def provision_lock(ref):
         yield
 
 
+def registry_config(manifest, system, packages):
+    if (
+        manifest["schema"] != 1
+        or manifest["architecture"] != "linux/amd64"
+        or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", manifest["version"])
+    ):
+        raise ValueError("Unsupported component manifest")
+    for key, name in (
+        ("lock_sha256", "components"),
+        ("runtime_lock_sha256", "runtime"),
+    ):
+        if (
+            hashlib.sha256((packages / (name + ".lock.json")).read_bytes()).hexdigest()
+            != manifest[key]
+        ):
+            raise ValueError(f"{name} lock does not match release")
+    components = manifest["components"]
+    images = {}
+    local = {}
+    for group in ("hook", "rcd", "blas", "dnn"):
+        record = components[f"rcd-{system}" if group == "rcd" else group]
+        ref = record["image"]
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9.:/_-]*@sha256:[a-f0-9]{64}", ref)
+            or not re.fullmatch(r"[a-f0-9]{64}", record["id"])
+            or record["depends"] != (["blas"] if group == "dnn" else [])
+        ):
+            raise ValueError(f"Invalid digest or dependency list for {group}")
+        images[group] = ref
+        if group not in CORE:
+            local[group] = f"rcd-local/{group}:" + record["id"]
+    return {
+        "version": manifest["version"],
+        "images": images,
+        "fallback": local,
+        "helper": "ubuntu:24.04",
+        "pull_helper": True,
+        "sources": {"blas": "locked", "dnn": "locked"},
+    }
+
+
 def ensure(config, group):
+    if "fallback" not in config:
+        return ensure_one(config, group)
+    mode = os.environ.get("RCD_DOWNLOAD_SOURCE", "auto")
+    if mode not in ("auto", "amd", "registry"):
+        raise ValueError("Expected RCD_DOWNLOAD_SOURCE=auto, amd or registry")
+    ref = config["images"][group]
+    mirror = os.environ.get("RCD_REGISTRY", "").rstrip("/")
+    refs = [ref]
+    if mirror:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.:/_-]*", mirror):
+            raise ValueError(
+                "RCD_REGISTRY must be a Docker repository without a scheme"
+            )
+        refs.insert(0, mirror + "@" + ref.split("@", 1)[1])
+    fallback = config["fallback"].get(group)
+    if mode == "amd" and fallback:
+        refs.clear()
+    if mode == "registry":
+        fallback = None
+    # Check all local candidates before making any network request.
+    for candidate in refs + ([fallback] if fallback else []):
+        cached = inspect(candidate)
+        if cached:
+            log(group, "cached", cached[:19])
+            return cached
+    for candidate in refs:
+        try:
+            return ensure_one({**config, "images": {group: candidate}}, group)
+        except subprocess.CalledProcessError:
+            if candidate == refs[-1] and not fallback:
+                raise
+            log("Pull failed, trying next source for", group)
+    return ensure_one({**config, "images": {group: fallback}}, group)
+
+
+def ensure_one(config, group):
     ref = config["images"].get(group)
     if not ref:
         raise ValueError(f"No {group} image configured")
