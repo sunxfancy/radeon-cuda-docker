@@ -406,6 +406,8 @@ def command(image, layers, argv, wsl, probe):
     if probe:
         return cmd + ["--list", argv[0]]
     preload = ["/hook/register.so"]
+    if os.environ.get("RCD_SOFT_TEXTURE") != "0":
+        preload.insert(0, "/hook/texture.so")
     # Torch wheels can resolve bundled NVIDIA libraries through RPATH before
     # the compatibility libraries. Only override them when BLAS is selected.
     if "blas" in layers and Path(argv[0]).name.startswith("python"):

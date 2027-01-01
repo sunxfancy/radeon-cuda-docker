@@ -56,7 +56,7 @@ if [[ $mode != remove ]]; then
         [[ $(od -An -tu2 -j18 -N2 "$bundle/$item" | tr -d ' ') == "$machine" ]] || fail "Wrong architecture: $item"
     done
     if [[ $mode != check || ${3:-} != verified ]]; then
-        for item in hook/register.so hook/version hook/bin/{cuobjdump,nvdisasm,ptxas} rcd/zluda/libnvcuda.so rcd/opt/rocm-7.2.1/lib/libamdhip64.so.7; do
+        for item in hook/register.so hook/texture.so hook/version hook/bin/{cuobjdump,nvdisasm,ptxas} rcd/zluda/libnvcuda.so rcd/opt/rocm-7.2.1/lib/libamdhip64.so.7; do
             [[ -s $bundle/$item ]] || fail "Missing $bundle/$item"
         done
     fi

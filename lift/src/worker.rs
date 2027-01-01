@@ -630,7 +630,7 @@ fn run() -> Result<()> {
                 b""
             },
             std::env::var("RCD_SM_COUNT").unwrap_or_default().as_bytes(),
-            if texture { b"texture2" } else { b"" },
+            if texture { b"texture4" } else { b"" },
             if std::env::var_os("RCD_EXPERIMENTAL_SM90").is_some() {
                 b"scope5"
             } else {

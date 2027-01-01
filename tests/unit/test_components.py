@@ -237,6 +237,12 @@ class CommandResolution(unittest.TestCase):
             rcd.scan(["--list", "/no"], rcd.CORE)
         self.assertNotIsInstance(result.exception, rcd.MissingExecutable)
 
+    @patch.dict(rcd.os.environ, {"RCD_SOFT_TEXTURE": "0"})
+    def test_disable_texture(self):
+        cmd = rcd.command("sha", {}, ["/base"], True, False)
+        self.assertEqual(cmd[cmd.index("--preload") + 1], "/hook/register.so")
+
+    @patch.dict(rcd.os.environ, {"RCD_SOFT_TEXTURE": "1"})
     def test_blas_preload_is_scoped(self):
         for exe, blas, enabled in [
             ("/opt/conda/bin/python", True, True),
@@ -244,6 +250,7 @@ class CommandResolution(unittest.TestCase):
             ("/base", True, False),
         ]:
             cmd = rcd.command("sha", {"blas": "id"} if blas else {}, [exe], True, False)
+            self.assertIn("/hook/texture.so", cmd[cmd.index("--preload") + 1].split(":"))
             self.assertEqual(
                 "libcublas.so.12" in cmd[cmd.index("--preload") + 1], enabled
             )

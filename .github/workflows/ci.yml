@@ -39,5 +39,5 @@ jobs:
       - run: python installer/test-native.py
       - run: bash -n installer/install-radeon-cuda.sh && bash -n installer/native-linux.sh && bash -n tests/integration/pytorch/test-qwen-runtime.sh && sh -n installer/deploy-runtime.sh && sh -n installer/reload-docker.sh
       - run: >-
-          python -m pip install --target .local/headers --only-binary=:all: --no-deps nvidia-cuda-runtime-cu12==12.8.90
+          python -m pip install --target .local/headers --only-binary=:all: --no-deps nvidia-cuda-runtime-cu12==12.8.90 nvidia-cuda-nvcc-cu12==12.9.86
       - run: bash tools/check-linux.sh
