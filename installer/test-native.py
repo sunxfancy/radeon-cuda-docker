@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as temp:
     cfg.write_text(json.dumps(initial))
     # A minimal bundle with every file the installer looks for.
     bundle = root / "bundle"
-    for item in ("runtime", "hook/libcuda.so.1", "hook/register.so", "hook/version",
+    for item in ("runtime", "hook/libcuda.so.1", "hook/register.so", "hook/texture.so", "hook/version",
                  "hook/bin/rcd-het", "hook/bin/cuobjdump", "hook/bin/nvdisasm",
                  "hook/bin/ptxas", "rcd/zluda/libnvcuda.so", "rcd/opt/rocm-7.2.1/lib/libamdhip64.so.7"):
         (bundle / item).parent.mkdir(exist_ok=True, parents=True)

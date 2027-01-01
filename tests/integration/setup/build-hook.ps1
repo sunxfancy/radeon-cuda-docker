@@ -19,7 +19,7 @@ try {
     wsl -d Ubuntu -- cmake -S hook -B $build "-DRCD_BUILD_DRIVER=$enabled"
     if ($LASTEXITCODE) {throw "Hook configuration failed for $Target"}
     $targets=@($Target)
-    if ($Target -eq 'driver') { $targets+='registration' }
+    if ($Target -eq 'driver') { $targets+=@('registration','software_texture') }
     wsl -d Ubuntu -- cmake --build $build --parallel 4 --target @targets
     if ($LASTEXITCODE) {throw "Hook compilation failed for $Target"}
     if ($Stage) {

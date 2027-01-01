@@ -3,20 +3,19 @@
 The Linux x86-64 interposers translate CUDA driver and runtime calls at
 the shared-library boundary. The default build is CPU-only. It needs a
 C/C++ compiler, CMake 3.20+, Python 3, Clang for declaration parsing and
-the CUDA 12.8 driver header. No NVIDIA GPU, driver, nvcc, Docker daemon,
+the CUDA 12.8 driver and runtime headers. No NVIDIA GPU, driver, nvcc, Docker daemon,
 ROCm installation or complete CUDA Toolkit is needed to build or run the
 CPU tests.
 
 ## Build and test
 
-Run from the repository root in Linux or WSL Ubuntu. The pinned runtime
-wheel is one way to obtain the header. Skip the pip command if the file
-is already staged. To use another copy of CUDA 12.8, pass
+Run from the repository root in Linux or WSL Ubuntu. The pinned runtime and NVCC
+wheels supply the API and CRT headers. Skip pip if both are staged. To use another copy of CUDA 12.8, pass
 `-DRCD_CUDA_INCLUDE=/path/to/directory/containing/cuda.h` to CMake.
 
 ```sh
 sudo apt-get install build-essential cmake clang python3 python3-pip binutils
-python3 -m pip install --target .local/headers --only-binary=:all: --no-deps nvidia-cuda-runtime-cu12==12.8.90
+python3 -m pip install --target .local/headers --only-binary=:all: --no-deps nvidia-cuda-runtime-cu12==12.8.90 nvidia-cuda-nvcc-cu12==12.9.86
 cmake -S hook -B build/hook -DRCD_TESTS=ON
 cmake --build build/hook --parallel 4
 ctest --test-dir build/hook --output-on-failure
@@ -38,6 +37,7 @@ without CUDA headers, configure a separate build with
 | Target | Output | Purpose |
 | --- | --- | --- |
 | driver | libcuda.so.1 | Module loading, library handles, stream, pitched memory, common stubs and HIP routing |
+| software_texture | texture.so | GPU sampling for linear, 2D, layered 2D and trilinear FP32 volume textures |
 | registration | register.so | CUDA runtime registration and launch interception |
 | blas | libcublas.so.12 | cuBLAS pointer mode adapter |
 | dnn | dnn.so | cuDNN descriptor and MIOpen handle support |
@@ -48,7 +48,7 @@ without CUDA headers, configure a separate build with
 | flash | flash.so | AOTriton integration, needs HIP headers and AOTriton |
 | torch_router | torch-router.so | Framework-specific dispatch, needs the pinned ATen headers |
 
-The first five targets are built by default. The optional adapters take
+The first six targets are built by default. The optional adapters take
 `RCD_DNN_INCLUDE`, `RCD_AOT_ROOT` and `RCD_TORCH_INCLUDE` respectively.
 The WSL setup scripts stage these dependencies. The driver variants
 share the dispatch objects and compile their own module entry points.

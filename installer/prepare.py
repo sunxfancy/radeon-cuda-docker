@@ -126,6 +126,7 @@ def prepare(dst, info, files, system, local):
             (dst/path).chmod(0o755)
     if files:
         dependencies(dst,files,system)
+    verify(dst/'hook/texture.so',info['cpu'])
     check_deps(dst,info['cpu'])
 
 
@@ -134,7 +135,7 @@ def prepare_core(payload, dst, system):
     if platform.machine() != 'x86_64' or sys.platform != 'linux':
         sys.exit('Prepare component images on x86-64 Linux or WSL2')
     hook = payload/'hook'
-    for name in ('register.so', 'libcuda.so.1', 'bin/rcd-het'):
+    for name in ('register.so', 'texture.so', 'libcuda.so.1', 'bin/rcd-het'):
         verify(hook/name, 'x86_64')
     if dst.exists():
         sys.exit(f'Choose a new output directory: {dst}')
@@ -150,7 +151,7 @@ def prepare_core(payload, dst, system):
             if binary.is_file() and binary.name != 'version':
                 binary.chmod(0o755)
         dependencies(stage, files, system)
-        for name in ['rcd/zluda/libnvcuda.so', 'rcd/noble/ld-linux-x86-64.so.2',
+        for name in ['hook/texture.so','rcd/zluda/libnvcuda.so', 'rcd/noble/ld-linux-x86-64.so.2',
                      'hook/bin/ptxas', 'hook/bin/cuobjdump', 'hook/bin/nvdisasm',
                      Path('rcd')/ROCM/'libamdhip64.so.7']:
             verify(stage/name, 'x86_64')
