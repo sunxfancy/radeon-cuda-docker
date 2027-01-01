@@ -10,7 +10,7 @@
 # Install a C/C++ compiler, CMake 3.20+, Clang, Python 3 and binutils first.
 # The CUDA header is expected in .local/headers. From the repository root:
 #   python3 -m pip install --target .local/headers --only-binary=:all: \
-#     --no-deps nvidia-cuda-runtime-cu12==12.8.90
+#     --no-deps nvidia-cuda-runtime-cu12==12.8.90 nvidia-cuda-nvcc-cu12==12.9.86
 #
 # No GPU, Docker or ROCm is needed. Output goes to build/hook-ci. The script
 # stops at the first failure with a nonzero status.

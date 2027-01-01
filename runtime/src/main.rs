@@ -83,6 +83,13 @@ fn configure_gpu(spec: &mut Value, nodes: &[(String, u64, u64)]) -> Result<()> {
     } else {
         TORCH26_PRELOAD
     };
+    let textures = lookup("RCD_SOFT_TEXTURE=").as_deref() != Some("0");
+    let preload = if textures {
+        format!("/hook/texture.so:{preload}")
+    } else {
+        preload.to_owned()
+    };
+    let user_preload = lookup("LD_PRELOAD=");
     let old = lookup("LD_LIBRARY_PATH=")
         .map(|v| format!(":{v}"))
         .unwrap_or_default();
@@ -105,6 +112,17 @@ fn configure_gpu(spec: &mut Value, nodes: &[(String, u64, u64)]) -> Result<()> {
     };
     env.retain(|v| !v.as_str().unwrap_or("").starts_with("LD_LIBRARY_PATH="));
     env.push(json!(format!("LD_LIBRARY_PATH={libs}{old}")));
+    // Base keeps the original command, including shell entrypoints. Accelerated
+    // profiles use the loader's --preload below, scoped to the target process.
+    if !accelerated && textures {
+        let mut libs = String::from("/hook/texture.so");
+        if let Some(value) = user_preload.filter(|s| !s.is_empty()) {
+            libs.push(':');
+            libs.push_str(&value);
+        }
+        env.retain(|v| !v.as_str().unwrap_or("").starts_with("LD_PRELOAD="));
+        env.push(json!(format!("LD_PRELOAD={libs}")));
+    }
     for value in [
         "HSA_ENABLE_DXG_DETECTION=1",
         "RCD_NOBLE_WORKER=1",
@@ -324,6 +342,29 @@ mod tests {
             .unwrap()
             .iter()
             .any(|m| m["type"] == "tmpfs"));
+    }
+    #[test]
+    fn default_texture_and_opt_out() {
+        for profile in ["base", "torch26", "cudnn"] {
+            for enabled in [true, false] {
+                let mut v = sample();
+                let mut env = vec![
+                    format!("RCD_PROFILE={profile}"),
+                    "LD_PRELOAD=/user.so".into(),
+                ];
+                if !enabled {
+                    env.push("RCD_SOFT_TEXTURE=0".into());
+                }
+                v["process"]["env"] = json!(env);
+                configure(&mut v, 10, 258).unwrap();
+                let proc = v["process"].to_string();
+                assert_eq!(proc.matches("/hook/texture.so").count(), enabled as usize);
+                assert_eq!(proc.matches("/user.so").count(), 1);
+                if profile == "base" && enabled {
+                    assert!(proc.contains("LD_PRELOAD=/hook/texture.so:/user.so"));
+                }
+            }
+        }
     }
     #[test]
     fn native_linux_devices() {

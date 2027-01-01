@@ -42,10 +42,14 @@ def run(*args):
 
 def headers(dst, offline):
     """Unpack build-time headers into dst and return the CMake options for them."""
-    files = acquire(Path('build/pack-cache'), {'headers','aot'}, offline)
+    files = acquire(Path('build/pack-cache'), {'headers','aot','bin'}, offline)
     with zipfile.ZipFile(files['nvidia-cuda-runtime-cu12.whl']) as whl:
         for name in whl.namelist():
             if '/include/' in name:
+                whl.extract(name, dst)
+    with zipfile.ZipFile(files['nvidia-cuda-nvcc-cu12.whl']) as whl:
+        for name in whl.namelist():
+            if '/include/crt/' in name:
                 whl.extract(name, dst)
     run('dpkg-deb','-x',files['cudnn.deb'],dst)
     inc = dst/'usr/include/x86_64-linux-gnu'
@@ -81,7 +85,7 @@ def build(cpu, profile, test, offline, provider=None):
         args += headers(Path(tmp), offline)
         run('cmake','-S','hook','-B',cm,*args)
         run('cmake','--build',cm,'--parallel',os.getenv('RCD_JOBS','4'),
-            '--target','all','deferred','sm90','graph','flash')
+            '--target','all','software_texture','deferred','sm90','graph','flash')
         if test and not cross:
             run('ctest','--test-dir',cm,'--output-on-failure')
         elif test:
@@ -90,7 +94,7 @@ def build(cpu, profile, test, offline, provider=None):
     # Payload path -> build output. Only files listed here are packaged.
     outputs = {'runtime':rust/'radeon-cuda-runtime','hook/bin/rcd-het':rust/'rcd-het',
                'aot/lib/flash.so':cm/'lib/flash.so','blas-hook/libcublas.so.12':cm/'lib/libcublas.so.12'}
-    for lib in ('register.so','dnn.so','dnn9.so','graph.so'):
+    for lib in ('register.so','texture.so','dnn.so','dnn9.so','graph.so'):
         outputs['hook/'+lib] = cm/'lib'/lib
     for folder, sub in [('', ''), ('sm90/', 'sm90/'), ('deferred/', 'trt-experimental/')]:
         for name in ('libcuda.so','libcuda.so.1'):

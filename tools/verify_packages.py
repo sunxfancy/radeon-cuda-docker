@@ -90,7 +90,7 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
             assert (root/'installer'/('install-radeon-cuda.'+suffix)).is_file()
         assert (root/'cache').is_dir()
         assert not (root/'.local').exists()
-        assert {'runtime','hook/bin/rcd-het','hook/libcuda.so.1','aot/lib/flash.so'} <= meta['sha256'].keys()
+        assert {'runtime','hook/bin/rcd-het','hook/texture.so','hook/libcuda.so.1','aot/lib/flash.so'} <= meta['sha256'].keys()
         for path,checksum in meta['sha256'].items():
             data = (root/'payload'/path).read_bytes()
             assert hashlib.sha256(data).hexdigest() == checksum

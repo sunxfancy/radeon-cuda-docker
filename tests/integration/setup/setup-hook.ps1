@@ -21,10 +21,10 @@ try {
     }
     Copy-Item -LiteralPath $RustLift -Destination "$dir/bin/rcd-het" -Force
     & "$PSScriptRoot/build-hook.ps1" -Target driver
-    Copy-Item build/hook/lib/libcuda.so.1,build/hook/lib/register.so $dir -Force
+    Copy-Item build/hook/lib/libcuda.so.1,build/hook/lib/register.so,build/hook/lib/texture.so $dir -Force
     Copy-Item "$dir/libcuda.so.1" "$dir/libcuda.so" -Force
     # Ignore unrelated add-ons and stale files from older installations.
-    $runtimeFiles=@('libcuda.so','libcuda.so.1','register.so','bin/rcd-het',
+    $runtimeFiles=@('libcuda.so','libcuda.so.1','register.so','texture.so','bin/rcd-het',
         'bin/cuobjdump','bin/nvdisasm','bin/ptxas')
     $runtimeFiles | ForEach-Object { (Get-FileHash -LiteralPath "$dir/$_").Hash } |
         Set-Content "$dir/version" -Encoding ascii

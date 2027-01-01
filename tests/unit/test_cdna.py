@@ -37,7 +37,8 @@ class CdnaProvider(unittest.TestCase):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.payload = root / "payload"
-                self.payload.mkdir()
+                (self.payload / "hook").mkdir(parents=True)
+                (self.payload / "hook/texture.so").write_bytes(self.elf)
                 meta = self.variant(mode) if mode else {"cpu": "x86_64", "sha256": {}}
                 dst = root / "out"
                 with patch.object(prepare, "ROOT", root), patch.object(

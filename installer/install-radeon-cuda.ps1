@@ -128,7 +128,7 @@ try {
             # Source checkout: all files and volumes must already exist.
             $files=@('oci-target/x86_64-unknown-linux-musl/release/radeon-cuda-runtime')
             if (!$BinaryOnly) {
-                $files+=@('hook/libcuda.so.1','hook/register.so','hook/version','hook/bin/rcd-het',
+                $files+=@('hook/libcuda.so.1','hook/register.so','hook/texture.so','hook/version','hook/bin/rcd-het',
                     'hook/bin/cuobjdump','hook/bin/nvdisasm','hook/bin/ptxas','hook/graph.so',
                     'hook/dnn.so','aotriton/lib/flash.so')
             }

@@ -14,11 +14,11 @@ docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1
 
 安装后运行上面的命令，可以在原版 PyTorch 镜像中看到 `AMD Radeon AI PRO R9700 [ZLUDA]`。设备名称随显卡而变。
 
-## 跑通过哪些应用？
+## 应用兼容性实测
 
 以下是 **Windows + WSL2 + Docker Desktop** 上的端到端实测。项目仍处于实验阶段，结果只适用于测试过的模型和配置。部分测试需要额外的依赖挂载或特定的启动参数。
 
-| 应用 | 模型与框架 | 实际跑通的流程 |
+| 应用 | 模型与框架 | 实测结果 |
 | --- | --- | --- |
 | 机器人仿真 | [NVIDIA Isaac Sim 6.0.1 官方容器](tests/integration/isaac/README.md) | 在 R9700 上验证了 Warp GPU 计算和 90 步 GPU PhysX 弹跳，位置与 CPU 对照最大相差 2 微米。Hydra Storm 通过 HgiVulkan 读回了 256×256 的 USD 相机图像。 |
 | 语音识别 | [Whisper Base](tests/integration/pytorch/torch_ssui.py) · PyTorch 2.9.1 / Transformers | 在 R9700 上启用 `RCD_PROFILE=cudnn` 和 `RCD_EXPERIMENTAL_SM90=1`，解码器通过 GPU gather 读取词嵌入。英文样本的 9 个输出 token 与 CPU 逐个一致。 |
@@ -29,6 +29,23 @@ docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1
 | 跨框架推理 | ResNet18 · ONNX Runtime 1.21 | 关闭图优化和 CPU 回退，全部 49 个节点事件均使用 CUDA Execution Provider |
 | 推理引擎 | MNIST、ResNet18 · TensorRT 10.8 | MNIST 验证 10,000 张图像。ResNet18 拆成两个引擎，在 GPU 上传递中间结果 |
 | 手写数字识别与重建 | PyTorch MLP、Keras MLP / CNN / 自编码器 | 在 MNIST 测试集上运行分类或图像重建，与 CPU 结果对照 |
+| 分子动力学 | [OpenMM 8.6.1](tests/integration/science/README.cn.md) | **通过**。设置 `ZLUDA_CC=8.0` 后，64 粒子谐振链运行 100 步，CUDA 与 Reference 最大坐标差为 7.03e-6 nm |
+| 分子动力学 | [LAMMPS 22 Jul 2025](tests/integration/science/README.cn.md) | **通过**。864 原子运行 20 步，`lj/cut/gpu` 使用 CPU 邻居表，5 个采样点与 CPU 的每原子总能量最大差为 4e-7（LJ 单位） |
+| 二维 CT 重建 | [ASTRA Toolbox 2.6.0](tests/integration/science/README.cn.md) | 默认运行时配置通过。FP_CUDA 和 FBP_CUDA 与 CPU 的相对 L2 差分别为 1.22e-6 和 0.0215，SIRT_CUDA 迭代 5 步通过 |
+| 三维平行束 CT | [ASTRA Toolbox 2.6.0](tests/integration/science/ct3d.py) | FP3D_CUDA 和 SIRT3D_CUDA 通过 32³、128³、256³ 测试。256³ 体模经 384 个角度投影、20 步重建后，相对 L2 误差为 0.1878 |
+| 三维锥束 CT | [ASTRA Toolbox 2.6.0](tests/integration/science/cone.py) | FP3D_CUDA 和 FDK_CUDA 通过 64³、128³、256³、512³ 测试。512³ 体模使用 1,024 个角度和 768×768 探测器，相对 L2 误差为 0.0498 |
+| 三维纹理 | [CUDA tex3D](tests/integration/science/tex3d.cu) | FP32 单、双、四通道的点采样与三线性插值共 18,432 个样本，与 CPU 对照最大绝对误差为 3.82e-6 |
+| 线性代数 | PolyBench/GPU · ATAX、BICG、MVT、GEMM、2MM、3MM、SYRK、SYR2K、GESUMMV | 9 项均通过 CPU 对照 |
+| 卷积 | PolyBench/GPU · 2DCONV、3DCONV | 二维和三维卷积均通过 CPU 对照 |
+| 迭代求解 | PolyBench/GPU · JACOBI1D、JACOBI2D | 一维和二维 Jacobi 迭代均通过 CPU 对照 |
+| 计算电磁学 | PolyBench/GPU · FDTD-2D | 通过 CPU 对照，上游容差较宽，为 10.05% |
+| 计算金融 | CUDA Samples 12.8 · BlackScholes、binomialOptions | BlackScholes 最大绝对误差为 1.14e-5，二叉树定价的 CPU/GPU L1 误差为 7.93e-7 |
+| 信号处理 | CUDA Samples 12.8 · fastWalshTransform | 快速 Walsh 变换卷积与 CPU 直接卷积的 L2 误差为 1.02e-7 |
+| 准随机数生成 | CUDA Samples 12.8 · quasirandomGenerator | 准随机序列和逆正态分布变换的 L1 误差均低于 1e-6 |
+
+上表中 PolyBench/GPU 和 CUDA Samples 的 18 个[科研 CUDA 算例](tests/integration/science/README.cn.md)全部通过。测试在 R9700 上通过 ZLUDA 执行由 CUDA 12.8.1 从源码编译的 `compute_80` PTX。PolyBench 使用缩小规模的输入。本轮未覆盖仅含 SASS 的二进制程序。
+
+源码构建的运行时默认在 GPU 上模拟纹理采样。设置 `RCD_SOFT_TEXTURE=0` 可关闭。ASTRA 测试使用默认 OCI 配置生成的进程环境，并额外挂载 ROCm 数学库。[复跑方法与限制](tests/integration/science/README.cn.md)
 
 **Windows 原生 ROCm 对照测试。** SSUI 使用 PyTorch 2.9.1 和 ROCm 7.2.1 在 R9700 上运行 CosyVoice2-0.5B。LLM、Flow 和 HiFT 声码器均在 GPU 上执行，ONNX 语音分词器使用 CPU。中文文本在 26.57 秒内合成为 9.32 秒的 24 kHz WAV。Docker 内的完整语音合成仍待验证。
 
