@@ -6,6 +6,8 @@
 
 [English](README.md) · [下载安装](docs/packages.cn.md) · [快速开始](#快速开始) · [CUDA 与原生 ROCm 性能对照](docs/rocm-performance.cn.md) · [参与开发](#参与开发)
 
+AMD Instinct 的 [CDNA 3 和 4 实验构建](docs/packages.cn.md#cdna)支持 gfx942 和 gfx950 的离线编译，真机验证尚未完成。
+
 ```bash
 docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; print(torch.cuda.get_device_name(0))"
 ```

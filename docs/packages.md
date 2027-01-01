@@ -15,6 +15,24 @@ The x86-64 ZIP serves both platforms. Published v0.1.0 retains its four platform
 - Check a local ZIP with `./install-radeon-cuda.ps1 -PackagePath ./package.zip -Check` or `bash install-radeon-cuda.sh --package-path ./package.zip --check`. The release scripts pin the version and digest. For manual extraction, run the scripts in the extracted installer directory.
 - Use `-DepsDir /opt/rcd-deps` or `--deps-dir /opt/rcd-deps` for a prepared tree as shown below. Windows expects an absolute path inside WSL Ubuntu. Without this option the installer checks for an adjacent deps/ tree before using bundled x86-64 archives.
 
+<a id="cdna"></a>
+## Experimental AMD Instinct build
+
+Build one x86-64 Linux driver for CDNA 3 (MI300X and MI325X, gfx942) and CDNA 4 (MI350X and MI355X, gfx950). Use a Linux filesystem checkout with LF line endings. In addition to the regular prerequisites, install Git LFS, Linux Rust with the musl target, CMake, Ninja, libclang, ROCm 7 HIP development files, device libraries and LLVM tools supporting both targets. Install development link libraries for ROCm math, MIOpen and SMI. Allow space for the initial build of the pinned LLVM and HiGHS sources. Nonstandard installations can set ROCM_PATH, LLVM_BIN, OCML_BC and LIBRARY_PATH.
+
+```bash
+git -c core.autocrlf=false submodule update --init --recursive vendor/ZLUDA
+git -C vendor/ZLUDA lfs pull
+bash tools/build.sh --release --test --package --cdna-mfma
+python3 tools/verify_packages.py
+```
+
+Use --cdna for Wave64 compatibility alone. --cdna-mfma adds experimental FP16, BF16, signed INT8 and FP8 matrix instructions. The PowerShell equivalents are -Cdna and -CdnaMfma on Linux or WSL. Both require Linux Cargo. Offline builds require populated submodules, LFS files, Cargo caches and dependency archives.
+
+Full ZIP names end in -cdna.zip or -cdna-mfma.zip. Extract the ZIP and run bash installer/install-radeon-cuda.sh --check in its root. The installer applies the verified libnvcuda.so after unpacking dependencies. Full packages include AOTriton images for both Instinct targets. With --deps-dir supply matching images separately. Local core components prepared from the same payload also use the new driver. Standard builds still use the locked prebuilt driver. Use the experimental ZIP for Instinct.
+
+--test also runs offline compilation checks. Two known diagnostics remain for extern_func and func_ptr. See the [ZLUDA hardware tests](https://github.com/sunxfancy/ZLUDA/blob/83dc7b3850101b39eb9f6d5e751d73eb0ba33169/tests/cdna/README.md). Application correctness, performance on Instinct and WSL hardware support remain unverified.
+
 ## Install from GitHub Releases (x86-64)
 
 Review the downloaded script before running it. Each script pins its package checksum. The release script downloads and joins package parts when necessary. A local complete ZIP supports offline installation.

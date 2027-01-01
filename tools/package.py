@@ -41,7 +41,7 @@ def pack(cpu, mode):
         files = ['LICENSE','THIRD_PARTY.md','lift/LICENSE-APACHE','lift/LICENSE-MIT',
                  'installer/install_components.py','tools/rcd_components.py','docs/components.md','docs/components.cn.md',
                  'tools/packages/archives.py','tools/packages/components.lock.json',
-                 'tools/packages/runtime.lock.json','tools/build.sh','tools/assemble.py',
+                 'tools/packages/runtime.lock.json','tools/build.sh','tools/build-zluda.sh','tools/assemble.py',
                  'tools/package.sh','tools/package.py','tools/build.ps1','docs/architecture.md','docs/architecture.cn.md',
                  'docs/packages.md','docs/packages.cn.md',
                  'hook/CMakeLists.txt','hook/tools/zluda_routes.json']
@@ -59,6 +59,8 @@ def pack(cpu, mode):
             if dest.suffix == '.sh':
                 dest.chmod(0o755)
         groups = {'rcd','blas','dnn','aot','images','bin'}
+        if (payload/'cdna').exists() or (payload/'cdna-mfma').exists():
+            groups.add('images-cdna')
         deps = acquire(Path('build/pack-cache'),groups,os.getenv('RCD_OFFLINE')=='yes')
         (root/'cache').mkdir()
         for name,path in deps.items():
@@ -67,8 +69,14 @@ def pack(cpu, mode):
         info = dict(version=VERSION, platforms=['linux','wsl2'], cpu=cpu,
                     bundled_dependencies=True, sha256=hashes,
                     runtime_lock_sha256=sha(root/'tools/packages/runtime.lock.json'))
+        for feature in ('cdna', 'cdna-mfma'):
+            if feature+'/libnvcuda.so' in hashes:
+                info['zluda_feature'] = feature
+                info['zluda_revision'] = json.loads((root/'hook/tools/zluda_routes.json').read_text())['revision']
         (root/'package.json').write_text(json.dumps(info,indent=2)+'\n')
         name = f'radeon-cuda-docker-{VERSION}-{cpu}'
+        if 'zluda_feature' in info:
+            name += '-' + info['zluda_feature']
         if mode == 'offline':
             name += '-offline'
         out = DIST/(name+'.zip')

@@ -76,5 +76,17 @@
     "file": "aotriton-images-amd-gfx120x.tar.gz",
     "url": "https://github.com/ROCm/aotriton/releases/download/0.15b/aotriton-0.15b-images-amd-gfx120x.tar.gz",
     "sha256": "4605621b2422e4a3b28b3357d70e60c55ca57de6179df0a9788ef0b487eda64b"
+  },
+  {
+    "group": "images-cdna",
+    "file": "aotriton-images-amd-gfx942.tar.gz",
+    "url": "https://github.com/ROCm/aotriton/releases/download/0.15b/aotriton-0.15b-images-amd-gfx942.tar.gz",
+    "sha256": "11f5c0fa8c4b13efcd466261adf1fd6b5bdbe00c03ad35bcf3d53e075dd18846"
+  },
+  {
+    "group": "images-cdna",
+    "file": "aotriton-images-amd-gfx950.tar.gz",
+    "url": "https://github.com/ROCm/aotriton/releases/download/0.15b/aotriton-0.15b-images-amd-gfx950.tar.gz",
+    "sha256": "5030077f0388bbbf4d68841a7465d91cfa7b652a3134a73e73f5639c45b6df93"
   }
 ]

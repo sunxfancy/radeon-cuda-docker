@@ -6,6 +6,8 @@ On a Radeon AI PRO R9700, we've run language model generation and training, gene
 
 [中文](README.cn.md) · [Install](docs/packages.md) · [Quick start](#quick-start) · [CUDA vs. native ROCm](docs/rocm-performance.md) · [Contribute](#contribute)
 
+The experimental [AMD Instinct build](docs/packages.md#cdna) supports offline compilation for CDNA 3 (gfx942) and CDNA 4 (gfx950). GPU execution remains unverified.
+
 ```bash
 docker run --rm --runtime=radeon-cuda -e RCD_PROFILE=cudnn pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime python -c "import torch; print(torch.cuda.get_device_name(0))"
 ```
