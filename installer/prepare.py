@@ -111,9 +111,36 @@ def check_deps(root,cpu):
         verify(root/name,cpu)
 
 
+def install_provider(payload, stage, info=None):
+    """Install the source-built driver last so dependency extraction cannot revert it."""
+    variants = [f for f in ('cdna', 'cdna-mfma') if (payload/f).exists()]
+    if info is not None:
+        feature = info.get('zluda_feature')
+        if variants != ([feature] if feature else []):
+            raise ValueError('ZLUDA feature differs from payload')
+    if not variants:
+        return
+    if len(variants) != 1:
+        raise ValueError('Ambiguous ZLUDA providers')
+    name = variants[0]+'/libnvcuda.so'
+    src = payload/name
+    verify(src, 'x86_64')
+    if info is not None and sha(src) != info['sha256'].get(name):
+        raise ValueError('Invalid ZLUDA driver digest')
+    target = stage/'rcd/zluda/libnvcuda.so'
+    if target.parent.resolve() != stage.resolve()/'rcd/zluda':
+        raise ValueError('Unexpected ZLUDA directory link')
+    # Replace the directory entry, never write through a link from a dependency.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        with src.open('rb') as f:
+            shutil.copyfileobj(f, tmp)
+    Path(tmp.name).chmod(0o755)
+    Path(tmp.name).replace(target)
+
+
 def prepare(dst, info, files, system, local):
     """Merge only the dependency directories into a fresh staged payload."""
-    shutil.copytree(ROOT/'payload',dst)
+    shutil.copytree(ROOT/'payload',dst,ignore=shutil.ignore_patterns('cdna','cdna-mfma'))
     if local:
         for folder in ('rcd','blas','dnn','aot/lib'):
             shutil.copytree(local/folder,dst/folder,symlinks=True,dirs_exist_ok=True,
@@ -122,10 +149,11 @@ def prepare(dst, info, files, system, local):
             shutil.copy2(local/'hook/bin'/tool,dst/'hook/bin'/tool)
             (dst/'hook/bin'/tool).chmod(0o755)
     for path in info['sha256']:
-        if path != 'hook/version':
+        if path != 'hook/version' and not path.startswith(('cdna/', 'cdna-mfma/')):
             (dst/path).chmod(0o755)
     if files:
         dependencies(dst,files,system)
+    install_provider(ROOT/'payload', dst, info)
     check_deps(dst,info['cpu'])
 
 
@@ -150,6 +178,8 @@ def prepare_core(payload, dst, system):
             if binary.is_file() and binary.name != 'version':
                 binary.chmod(0o755)
         dependencies(stage, files, system)
+        info = json.loads((ROOT/'package.json').read_text()) if packaged else None
+        install_provider(payload, stage, info)
         for name in ['rcd/zluda/libnvcuda.so', 'rcd/noble/ld-linux-x86-64.so.2',
                      'hook/bin/ptxas', 'hook/bin/cuobjdump', 'hook/bin/nvdisasm',
                      Path('rcd')/ROCM/'libamdhip64.so.7']:
@@ -205,7 +235,8 @@ def main():
             sys.exit('Missing bundled x86_64 dependencies. Use a complete package or --deps-dir.')
         if not shutil.which('dpkg-deb'):
             sys.exit('Missing dpkg-deb')
-        files = acquire(ROOT/'cache', GROUPS, offline=True)
+        groups = GROUPS | {'images-cdna'} if info.get('zluda_feature') else GROUPS
+        files = acquire(ROOT/'cache', groups, offline=True)
     if args.check:
         print('Package and dependencies verified.')
     elif args.archive:

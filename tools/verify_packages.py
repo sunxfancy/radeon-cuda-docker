@@ -74,7 +74,15 @@ for line in Path('dist/SHA256SUMS').read_text().splitlines():
         meta = json.loads((root/'package.json').read_text())
         cpu = meta['cpu']
         assert cpu == 'x86_64'
-        assert name == f"radeon-cuda-docker-{meta['version']}-{cpu}.zip"
+        feature = meta.get('zluda_feature')
+        assert feature in (None, 'cdna', 'cdna-mfma')
+        if feature:
+            assert feature+'/libnvcuda.so' in meta['sha256']
+            assert meta['zluda_revision'] == json.loads((root/'hook/tools/zluda_routes.json').read_text())['revision']
+        suffix = '-'+feature if feature else ''
+        if name.endswith('-offline.zip'):
+            suffix += '-offline'
+        assert name == f"radeon-cuda-docker-{meta['version']}-{cpu}{suffix}.zip"
         assert root.name == archive.stem
         expected_platforms = ['linux','wsl2']
         assert meta['platforms'] == expected_platforms and meta['bundled_dependencies']

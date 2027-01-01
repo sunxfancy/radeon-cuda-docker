@@ -63,7 +63,7 @@ def headers(dst, offline):
             f'-DRCD_DNN_INCLUDE={inc}', f'-DRCD_AOT_ROOT={dst}/aotriton']
 
 
-def build(cpu, profile, test, offline):
+def build(cpu, profile, test, offline, provider=None):
     """Build the hook for one CPU and stage the payload directory."""
     base = Path('build/rcd')/cpu/profile
     base.mkdir(parents=True,exist_ok=True)
@@ -95,6 +95,8 @@ def build(cpu, profile, test, offline):
     for folder, sub in [('', ''), ('sm90/', 'sm90/'), ('deferred/', 'trt-experimental/')]:
         for name in ('libcuda.so','libcuda.so.1'):
             outputs['hook/'+sub+name] = cm/'lib'/folder/'libcuda.so.1'
+    if provider:
+        outputs[provider+'/libnvcuda.so'] = Path('vendor/ZLUDA/target/release/libnvcuda.so')
     dest = base/'payload'
     if dest.exists():
         shutil.rmtree(dest)
@@ -119,5 +121,6 @@ if __name__=='__main__':
     parser.add_argument('profile', choices=('debug','release'), help='must match the Rust build')
     parser.add_argument('test', choices=('yes','no'), help='run CTest after building')
     parser.add_argument('offline', choices=('yes','no'), help='use only archives already in build/pack-cache')
+    parser.add_argument('provider', nargs='?', choices=('cdna', 'cdna-mfma'))
     args = parser.parse_args()
-    build(args.cpu,args.profile,args.test=='yes',args.offline=='yes')
+    build(args.cpu,args.profile,args.test=='yes',args.offline=='yes',args.provider)

@@ -21,6 +21,8 @@ makes a debug build for the current CPU.
 Options:
   --arch CPU      x86_64. Default: current CPU
   --release       build with optimizations
+  --cdna          build ZLUDA for gfx942 and gfx950 alongside RDNA
+  --cdna-mfma     same, with experimental native matrix instructions
   --test          run the Python, Rust and hook tests. Hook tests are
                   skipped when building for a different CPU
   --package       create archives in dist/, bundling x86_64 runtime dependencies. Implies --release
@@ -54,10 +56,14 @@ test=no
 offline=no
 clean=no
 mode=online
+provider=()
 while (($#)); do
     case $1 in
         --arch) arch=${2:?expected x86_64}; shift ;;
         --release) profile=release ;;
+        --cdna|--cdna-mfma)
+            (("${#provider[@]}" == 0)) || { echo 'Choose one CDNA mode' >&2; exit 2; }
+            provider=("${1#--}") ;;
         --test) test=yes ;;
         --package) package=yes; profile=release ;;
         --offline) offline=yes ;;
@@ -73,7 +79,7 @@ if [[ $clean == yes ]]; then
     # Never delete through a symbolic link.
     [[ ! -L build && ! -L build/rcd ]] || exit 1
     rm -rf -- build/rcd
-    if [[ $test == no && $package == no && $profile == debug ]]; then exit; fi
+    if [[ $test == no && $package == no && $profile == debug && ${#provider[@]} == 0 ]]; then exit; fi
 fi
 case $arch in
     all|x86_64) targets=(x86_64) ;;
@@ -90,6 +96,9 @@ if [[ $test == yes ]]; then
     python3 -m unittest discover
     for crate in runtime lift; do "$cargo" test "${opts[@]}" --manifest-path "$crate/Cargo.toml"; done
 fi
+if ((${#provider[@]})); then
+    bash tools/build-zluda.sh "${provider[0]}" "$offline" "$test"
+fi
 flags=()
 [[ $profile == debug ]] || flags+=(--release)
 # rust-lld ships with Rust, so linking needs no musl toolchain.
@@ -104,7 +113,7 @@ for cpu in "${targets[@]}"; do
         [[ $crate != runtime ]] || features=(--features bundled)
         "$cargo" build "${features[@]}" "${opts[@]}" "${flags[@]}" --manifest-path "$crate/Cargo.toml" --target "$cpu-unknown-linux-musl"
     done
-    python3 tools/assemble.py "$cpu" "$profile" "$test" "$offline"
+    python3 tools/assemble.py "$cpu" "$profile" "$test" "$offline" "${provider[@]}"
 done
 if [[ $package == yes ]]; then
     RCD_OFFLINE=$offline bash tools/package.sh "$mode" "${targets[@]}"

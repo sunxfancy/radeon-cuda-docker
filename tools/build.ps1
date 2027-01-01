@@ -32,6 +32,12 @@ Use only dependencies that are already cached.
 Create the explicitly named offline variant of the self-contained package. Implies
 -Package.
 
+.PARAMETER Cdna
+Build the pinned ZLUDA driver for CDNA 3 and 4 with Linux Cargo.
+
+.PARAMETER CdnaMfma
+Enable CDNA with experimental native matrix instructions.
+
 .PARAMETER Clean
 Delete build/rcd first. On its own it only cleans. The download cache in
 build/pack-cache is kept.
@@ -51,10 +57,12 @@ WSL2 distribution used on Windows. Default: Ubuntu.
 param(
     [ValidateSet('all','x86_64')][string]$Arch,
     [switch]$Release, [switch]$Test, [switch]$Package, [switch]$Offline,
-    [switch]$BundleDeps, [switch]$Clean, [string]$Distro='Ubuntu'
+    [switch]$Cdna, [switch]$CdnaMfma, [switch]$BundleDeps, [switch]$Clean, [string]$Distro='Ubuntu'
 )
 $ErrorActionPreference='Stop'
 $options=@('tools/build.sh')
+if ($Cdna) { $options+='--cdna' }
+if ($CdnaMfma) { $options+='--cdna-mfma' }
 if ($Arch) { $options+=@('--arch',$Arch) }
 # Convert each switch to the matching build.sh option.
 foreach ($key in 'Release','Test','Package','Offline','BundleDeps','Clean') {

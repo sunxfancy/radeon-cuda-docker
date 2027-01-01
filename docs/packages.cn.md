@@ -15,6 +15,24 @@ x86-64 在两个平台上使用同一份 ZIP。已发布的 v0.1.0 仍保留原�
 - 本地 ZIP 可用 `./install-radeon-cuda.ps1 -PackagePath ./包名.zip -Check` 或 `bash install-radeon-cuda.sh --package-path ./包名.zip --check` 验证。发布脚本检查版本与摘要。手动解压时直接使用包内 installer 目录下的脚本。
 - 本地依赖目录使用 `-DepsDir /opt/rcd-deps` 或 `--deps-dir /opt/rcd-deps`，需提供下文目录结构。Windows 下填写 WSL Ubuntu 内的绝对路径。未指定时先查找解压目录中的 deps/，再使用随包提供的 x86-64 归档。
 
+<a id="cdna"></a>
+## AMD Instinct 实验构建
+
+在 x86-64 Linux 上为 CDNA 3（MI300X、MI325X，gfx942）和 CDNA 4（MI350X、MI355X，gfx950）构建同一个驱动。使用 Linux 文件系统中的 Git 检出目录和 LF 换行。除常规依赖外，需要 Git LFS、Linux Rust 和 musl 目标、CMake、Ninja、libclang、ROCm 7 HIP 开发文件、设备库和支持两种目标的 LLVM 工具。请安装 ROCm 数学库、MIOpen 和 SMI 的开发链接库。首次构建会编译 ZLUDA 固定的 LLVM 和 HiGHS，建议预留充足的磁盘空间。非标准安装可设置 ROCM_PATH、LLVM_BIN、OCML_BC 和 LIBRARY_PATH。
+
+```bash
+git -c core.autocrlf=false submodule update --init --recursive vendor/ZLUDA
+git -C vendor/ZLUDA lfs pull
+bash tools/build.sh --release --test --package --cdna-mfma
+python3 tools/verify_packages.py
+```
+
+使用 --cdna 仅启用 Wave64 兼容路径。--cdna-mfma 额外启用实验性 FP16、BF16、有符号 INT8 和 FP8 矩阵指令。PowerShell 对应 -Cdna 或 -CdnaMfma，构建在 Linux 或 WSL 中运行。两者都需要 Linux Cargo。离线构建前需准备好子模块、LFS 文件、Cargo 缓存和依赖包。
+
+完整 ZIP 文件名以 -cdna.zip 或 -cdna-mfma.zip 结尾。解压后从该目录运行 bash installer/install-radeon-cuda.sh --check。安装器在解包依赖后安装经过校验的 libnvcuda.so。完整包额外携带两代 Instinct 的 AOTriton 内核。使用 --deps-dir 时需自行提供匹配的内核。由同一 payload 生成的本地核心组件也会使用新驱动。默认构建仍使用已锁定的预编译驱动。不要用默认发布包替代实验包。
+
+--test 会额外运行离线编译检查。已知 extern_func 与 func_ptr 两个用例仍会报告诊断。真机验证见 [ZLUDA 测试说明](https://github.com/sunxfancy/ZLUDA/blob/83dc7b3850101b39eb9f6d5e751d73eb0ba33169/tests/cdna/README.cn.md)。目前未验证 Instinct 上的应用正确性、性能或 WSL 硬件支持。
+
 ## 从 GitHub Release 安装（x86-64）
 
 下载对应脚本并检查后运行。脚本内置匹配版本的压缩包摘要。发布入口会下载并合并分片，也可使用完整的本地 ZIP 离线安装。
